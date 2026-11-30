@@ -80,7 +80,7 @@ test("an active Fast withdrawal blocks review and offers cancellation on the con
   expect(await bridge.readActivities()).toEqual([]);
 });
 
-test("a failed Fast withdrawal check blocks the deposit and can be retried in Recovery", async ({ bridge, page }) => {
+test("a failed Fast withdrawal check can be retried in Recovery without losing the amount", async ({ bridge, page }) => {
   await page.route("**/suggested-nonce/**", route => route.fulfill({ json: { nonce: "1" } }));
   await page.route("**/checkIfDepositNeeded", route => route.fulfill({ json: { tokenOut: "991878" } }));
   const statusSelector = toFunctionSelector("getForcedWithdrawalStatus(address,uint256)");
@@ -117,7 +117,7 @@ test("a failed Fast withdrawal check blocks the deposit and can be retried in Re
   await expect(failure).toHaveCount(0);
 
   await page.goBack();
-  await bridge.fillAmount("1");
+  await expect(page.getByRole("textbox", { name: "Amount", exact: true })).toHaveValue("1");
   await bridge.openPreflight();
 });
 

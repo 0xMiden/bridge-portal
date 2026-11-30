@@ -6,10 +6,11 @@ import type { ReactNode } from "react";
 import type { BridgeDraft } from "./use-bridge-draft";
 import type { BridgeTransfer } from "./use-bridge-transfer";
 
-export function TransferRouteCard({ draft, transfer, onPrimaryAction, children }: {
+export function TransferRouteCard({ draft, transfer, onPrimaryAction, onRecoveryNavigate, children }: {
   draft: BridgeDraft;
   transfer: Pick<BridgeTransfer, "quote" | "cta" | "isSubmitting" | "withdrawal">;
   onPrimaryAction: () => void;
+  onRecoveryNavigate: () => void;
   children?: ReactNode;
 }) {
   const { route } = draft;
@@ -26,7 +27,8 @@ export function TransferRouteCard({ draft, transfer, onPrimaryAction, children }
         </dl>
       </div>
       {cta.action === "review" && quote.validation.valid && withdrawal.failed ? (
-        <Link href="/recovery" className="mx-3 inline-flex min-h-11 items-center rounded-sm text-sm font-semibold text-accent-foreground underline underline-offset-3">
+        <Link href="/recovery" onNavigate={onRecoveryNavigate}
+          className="mx-3 inline-flex min-h-11 items-center rounded-sm text-sm font-semibold text-accent-foreground underline underline-offset-3">
           Check withdrawal status in Recovery
         </Link>
       ) : null}
