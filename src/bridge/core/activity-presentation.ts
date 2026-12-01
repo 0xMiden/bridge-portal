@@ -22,6 +22,7 @@ export type ActivityProgress =
     }
   | {
       kind: "tracked";
+      reference?: { label: string; value: string };
       milestones: Milestone[];
       complete: boolean;
       live: boolean;

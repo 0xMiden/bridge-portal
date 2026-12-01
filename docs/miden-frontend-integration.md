@@ -113,8 +113,9 @@ are estimates. The form and receipt render those facts without protocol checks.
 Provider-specific quote authorizations stay opaque to the UI.
 
 Paused directions keep their implementations and phase tables for saved
-receipts. xReserve `send` remains explicitly manual: a submitted or confirmed
-burn does not prove that Circle paid the destination. Agglayer claims match a
+receipts. xReserve `send` resolves the saved burn note on its original Miden
+network and tracks the latest Circle withdrawal ID until Circle confirms the payout transaction.
+A replacement ID starts a fresh attempt for the same burn. Agglayer claims match a
 known deposit ID exactly; another exit cannot complete the saved transfer.
 
 ### Cross-chain Receive

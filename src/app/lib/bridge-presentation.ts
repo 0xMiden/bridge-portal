@@ -134,7 +134,10 @@ export function deriveCtaState(input: CtaInputs): CtaState {
 }
 
 export function statusLabel(status: ActivityStatus, activity?: Activity) {
-  if (activity && directionFor(activity).tracking === "manual") return activityState(activity).headline;
+  if (activity) {
+    const direction = directionFor(activity);
+    if (direction.usePhaseHeadline || direction.tracking === "manual") return activityState(activity).headline;
+  }
   const labels: Record<ActivityStatus, string> = {
     signature: "Needs signature",
     source_finality: "Confirming",
@@ -310,6 +313,7 @@ export function buildDiagnostics(
       sourceTransaction: activity.sourceTransaction,
       xreserveStatus: activity.xreserveStatus,
       xreserveBurnStatus: activity.xreserveBurnStatus,
+      xreserveWithdrawal: activity.xreserveWithdrawal,
       xreserveWalletRequestId: activity.xreserveWalletRequestId,
       xreserveNoteId: activity.xreserveNoteId,
       xreserveArcTxHash: activity.xreserveArcTxHash,

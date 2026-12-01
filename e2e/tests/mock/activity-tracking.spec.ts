@@ -56,6 +56,38 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
+test("USDCx withdrawal resumes with the replacement Circle ID and completes at payout confirmation", async ({ page }) => {
+  const note = `0x${"ef".repeat(32)}`;
+  const lookup = new URL(`/api/xreserve/withdrawal-id?network=testnet&burnNoteId=${note}`, page.url()).href;
+  const circle = "https://xreserve-api-testnet.circle.com/v1/withdrawal";
+  const expired = "166c8fa7-a020-45ac-90ec-739b0a647fa6";
+  const replacement = "7442076e-e12a-42e5-bc42-e0b85ec50930";
+  let revision = 0;
+  let confirmed = false;
+  await page.route(lookup, route => revision === 0 ? route.fulfill({ status: 404 }) : route.fulfill({
+    json: { withdrawal_id: revision === 1 ? expired : replacement, revision },
+  }));
+  await page.route(`${circle}/${expired}`, route => route.fulfill({ json: { status: "expired" } }));
+  await page.route(`${circle}/${replacement}`, route => route.fulfill({ json: confirmed
+    ? { status: "confirmed", transactionHash: DESTINATION_TX } : { status: "verified" } }));
+  const missing = page.waitForResponse(response => response.url() === lookup && response.status() === 404);
+  await openActivity(page, { provider: "xreserve", routeSnapshot: findBridgeRoute("xreserve-usdc-to-arc")!, xreserveNoteId: note });
+  await missing;
+  const receipt = page.getByRole("article", { name: "Transfer receipt" });
+  await expect(receipt.getByText("Waiting for withdrawal ID", { exact: true })).toBeVisible();
+  revision = 1;
+  await expect(receipt.getByText("Circle attempt expired", { exact: true })).toBeVisible();
+  revision = 2;
+  await page.reload();
+  await expect(receipt.getByText("Burn verified by Circle", { exact: true })).toBeVisible();
+  confirmed = true;
+  await receipt.getByRole("button", { name: "Refresh status" }).click();
+  await expect(receipt.getByText("Complete", { exact: true })).toBeVisible();
+  await expect(receipt.getByText("USDC payout confirmed", { exact: true })).toBeVisible();
+  await expect(receipt.locator(`a[href$="/tx/${DESTINATION_TX}"]`)).toBeVisible();
+  await expect(receipt.getByRole("button", { name: "Refresh status" })).toHaveCount(0);
+});
+
 for (const mode of ["send", "receive"] as const) {
   test(`Epoch ${mode} resumes after reload and waits for the destination leg`, async ({ page }) => {
     let settled = false;

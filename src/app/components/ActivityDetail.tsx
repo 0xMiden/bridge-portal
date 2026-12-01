@@ -68,6 +68,11 @@ function LoadedActivity({ activity, monitorError, lastCheckedAt, refresh, receip
       )}
       <ActivityJourney receipt={model.receipt} needsClaim={needsClaim}>
         <ActivityProgress progress={model.progress} lastCheckedAt={lastCheckedAt} refresh={refresh} receiptSaved={receiptSaved} claimGuidance={needsClaim ? model.guidance : null} />
+        {model.progress.reference && (
+          <div className="mt-4.5 flex justify-end">
+            <p>{model.progress.reference.label} <code title={model.progress.reference.value}>{shortAddress(model.progress.reference.value)}</code></p>
+          </div>
+        )}
         {model.guidance && !needsClaim && <ActivityGuidance guidance={model.guidance} />}
       </ActivityJourney>
       {monitorError && model.progress.kind === "tracked" && (
@@ -88,16 +93,7 @@ function ActivityProgress({ progress, lastCheckedAt, refresh, claimGuidance, rec
   receiptSaved: boolean;
 }) {
   if (progress.kind === "manual") {
-    return (
-      <>
-        <div className="grid gap-5 border-t border-border pt-6"><ProgressNote>{progress.message}</ProgressNote></div>
-        {progress.reference && (
-          <div className="mt-4.5 flex justify-end">
-            <p>{progress.reference.label}: <code title={progress.reference.value}>{shortAddress(progress.reference.value)}</code></p>
-          </div>
-        )}
-      </>
-    );
+    return <div className="grid gap-5 border-t border-border pt-6"><ProgressNote>{progress.message}</ProgressNote></div>;
   }
   return (
     <>

@@ -224,15 +224,29 @@ The note ID and wallet request ID are saved immediately after wallet submission.
 The settled Miden transaction hash is added separately. A later wallet timeout
 never discards the saved note or invites a duplicate withdrawal.
 
-Withdrawal receipts do not poll burn or payout status. They show “Withdrawal
-submitted”, the saved source transaction and the quoted payout estimate, without
-a live timeline or ETA. Check USDC in the destination wallet; submission is not
-payout confirmation. The attester may hold withdrawals at Circle limits.
+An open receipt refreshes every 12 seconds and resumes after reload. Each refresh
+uses the saved burn network and lowercase, 32-byte burn note ID for two public
+HTTPS GETs. The portal serves the Miden lookup through its own
+`/api/xreserve/withdrawal-id` route so it works across CDN CORS configurations.
+The browser reads the Circle status directly.
 
-The [combined service](https://github.com/0xMiden/miden-usdcx/blob/next/crates/usdcx-bridge/README.md)
-exposes no inbound HTTP ports. Its SQLite submissions table maps the burn note to
-Circle's withdrawal ID, which is needed by `GET /v1/withdrawal/{id}`. A public,
-read-only mapping API is still needed for automatic end-to-end payout verification.
+| Burn network | Miden lookup | Circle status |
+| --- | --- | --- |
+| Testnet | `https://usdcx.testnet.miden.io/withdrawals/{burnNoteId}.json` | `https://xreserve-api-testnet.circle.com/v1/withdrawal/{withdrawalId}` |
+| Mainnet | `https://usdcx.mainnet.miden.io/withdrawals/{burnNoteId}.json` | `https://xreserve-api.circle.com/v1/withdrawal/{withdrawalId}` |
+
+A Miden 404 or a null `withdrawal_id` leaves the withdrawal pending. A populated
+mapping supplies the Circle UUID and its `revision`. Circle reports `created`
+when it receives the request and `verified` after verifying the burn. The receipt
+completes and stops polling as soon as Circle reports `confirmed` for the
+onchain payout. A first observation of `finalized` also completes the receipt.
+The receipt links the destination transaction when Circle supplies its hash.
+
+An `expired` or `failed` Circle attempt remains visible while the receipt checks
+Miden for a replacement. A newer revision with a different UUID replaces the
+previous attempt’s status and transaction link. The quoted payout remains an
+estimate after confirmation.
+
 Read-only verification on 2026-10-14 confirmed the pinned faucet accepts the SDK burn
 script and its minimum is 1,000,000 base units (1 USDCx). No funded withdrawal was
 signed while implementing this integration.
