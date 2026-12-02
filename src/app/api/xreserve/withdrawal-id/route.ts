@@ -11,7 +11,10 @@ export async function GET(request: Request) {
   if (!isBridgeEnvironment(environment) || !isBurnNoteId(noteId)) {
     return Response.json({ error: "Invalid burn network or note ID." }, { status: 400, headers });
   }
-  const url = `https://usdcx.${environment}.miden.io/withdrawals/${noteId.toLowerCase()}.json`;
+  const origin = environment === "mainnet"
+    ? "https://usdcx.mainnet.miden.io"
+    : "https://usdcx.testnet.miden.io";
+  const url = `${origin}/withdrawals/${encodeURIComponent(noteId.toLowerCase())}.json`;
   try {
     const response = await fetch(url, {
       cache: "no-store", credentials: "omit", redirect: "error",
