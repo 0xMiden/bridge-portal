@@ -39,7 +39,8 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     refundedAmount: observation.refundedAmount ?? current.refundedAmount,
     refundReason: observation.refundReason ?? current.refundReason,
   };
-  const replacement = patch.sourceTxHash && activity.sourceTxHash && (activity.routeSnapshot?.source.network === "solana"
+  const sourceNetwork = activity.routeSnapshot?.source.network;
+  const replacement = patch.sourceTxHash && activity.sourceTxHash && (sourceNetwork === "solana" || sourceNetwork === "near"
     ? patch.sourceTxHash !== activity.sourceTxHash : patch.sourceTxHash.toLowerCase() !== activity.sourceTxHash.toLowerCase());
   if (stale) {
     // A late wallet callback may identify the original of an already settled replacement.

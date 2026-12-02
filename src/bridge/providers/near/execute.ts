@@ -48,15 +48,19 @@ function assertBreadAccount({ input }: SubmissionContext) {
   input.midenWallet.assertAccount(input.midenAccount);
 }
 
-type WalletRequest = () => Promise<string>;
+type WalletRequest<T> = () => Promise<T>;
 
-async function requestFunding(context: SubmissionContext, operation: NearOperation, prepareRequest: () => Promise<WalletRequest>) {
-  let send: WalletRequest;
+function assertFundingCurrent(context: SubmissionContext, operation: NearOperation) {
+  assertBreadAccount(context);
+  if (nearQuoteExpiry(operation.quote) <= Date.now()) throw new Error("NEAR quote expired. Review a fresh quote.");
+}
+
+async function requestFunding<T>(context: SubmissionContext, operation: NearOperation, prepareRequest: () => Promise<WalletRequest<T>>) {
+  let send: WalletRequest<T>;
   try {
     // Saving the claim can wait behind another tab's storage lock.
     send = await prepareRequest();
-    assertBreadAccount(context);
-    if (nearQuoteExpiry(operation.quote) <= Date.now()) throw new Error("NEAR quote expired. Review a fresh quote.");
+    assertFundingCurrent(context, operation);
   } catch (error) {
     const leatherAccount = error instanceof Error && "code" in error && error.code === "LEATHER_SIGNING_ACCOUNT";
     await context.persist({ near: { ...operation, submission: "not_sent",
@@ -68,6 +72,7 @@ async function requestFunding(context: SubmissionContext, operation: NearOperati
     // Only the original wallet request can prove the payment was declined.
     // A lost response or an error while waiting for confirmation stays trackable.
     if (isUserRejection(error)) await context.persist({ near: { ...operation, submission: "declined" } });
+    else if (context.route.source.kind === "nep141") await context.persist({ near: { ...operation, submission: "not_sent" } });
     throw error;
   }
 }
@@ -84,6 +89,10 @@ async function notifyDeposit(context: SubmissionContext, operation: ReturnType<t
 
 async function prepareExternalDeposit(context: SubmissionContext, quote: NearQuoteResponse) {
   const source = context.route.source;
+  if (source.kind === "nep141") {
+    const { prepareNep141Deposit } = await import("./nep141-deposit");
+    return prepareNep141Deposit(context.input, source, quote);
+  }
   if (source.network === "bitcoin") return prepareBitcoinDeposit(context.input, quote);
   if (source.network === "solana") {
     const { prepareSolanaDeposit } = await import("./solana-deposit");
@@ -104,8 +113,21 @@ async function submitExternalDeposit(context: SubmissionContext, binding: NearIn
   verifyNearQuote(quote, binding, false);
   const operation = await claimDeposit(context, id, quote, deposit.networkFee);
   context.phase(deposit.prompt);
-  const hash = await requestFunding(context, operation, deposit.prepareSend);
+  const payment = await requestFunding<string | { hash: string; broadcast: () => Promise<unknown> }>(context, operation, deposit.prepareSend);
+  const hash = typeof payment === "string" ? payment : payment.hash;
   const sourceTxHash = validateNearTxHash(context.route.source, hash);
+  if (typeof payment !== "string") {
+    await context.persist({ sourceTxHash, near: { ...operation, submission: "attempted", notificationRetryAt: Date.now() + 30_000 } });
+    try {
+      await deposit.assertWallet();
+      assertFundingCurrent(context, operation);
+    } catch (error) {
+      await context.persist({ near: { ...operation, submission: "not_sent" } });
+      throw error;
+    }
+    // A lost RPC response can follow a successful broadcast. The saved hash lets tracking resume.
+    await payment.broadcast();
+  }
   const accepted = fundedOperation(operation, "accepted");
   await context.persist({ sourceTxHash, near: accepted });
   const source = context.route.source;
@@ -162,8 +184,10 @@ export async function submitNearTransfer(context: SubmissionContext) {
       context.record(existing);
       return;
     }
-    return route.mode === "receive"
-      ? submitExternalDeposit(context, binding, quote, id)
-      : submitMidenDeposit(context, binding, quote, id);
+    if (route.mode === "send") return submitMidenDeposit(context, binding, quote, id);
+    // Different quotes in two tabs can spend from the same NEAR access key. Read the next nonce after the first broadcast.
+    if (route.source.kind === "nep141") return navigator.locks.request(`near:mainnet:${binding.externalAddress}`,
+      () => submitExternalDeposit(context, binding, quote, id));
+    return submitExternalDeposit(context, binding, quote, id);
   });
 }

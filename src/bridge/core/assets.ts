@@ -19,6 +19,7 @@ export type BridgeAsset = TokenMetadata & (
   | { network: "bitcoin"; kind: "native" }
   | { network: "solana"; kind: "native" }
   | { network: "solana"; kind: "spl"; mint: string }
+  | { network: "near"; kind: "nep141"; contractId: string }
   | { network: MidenNetwork; kind: "miden"; faucetId: string }
 );
 
@@ -69,6 +70,7 @@ export const EPOCH_MIDEN_WBTC = connection("epoch-wbtc-to-miden").miden;
 export function assetKey(asset: BridgeAsset): string {
   if (asset.kind === "spl") return `${asset.network}:spl:${asset.mint}`;
   const identifier = asset.kind === "erc20" ? asset.address
+    : asset.kind === "nep141" ? asset.contractId
     : asset.kind === "miden" ? asset.faucetId : "native";
   return `${asset.network}:${asset.kind}:${identifier.toLowerCase()}`;
 }

@@ -1,0 +1,20 @@
+diff --git a/node_modules/@reown/appkit/dist/esm/exports/index.js b/node_modules/@reown/appkit/dist/esm/exports/index.js
+index 2703806..95ee30e 100644
+--- a/node_modules/@reown/appkit/dist/esm/exports/index.js
++++ b/node_modules/@reown/appkit/dist/esm/exports/index.js
+@@ -11,4 +11,5 @@ export function createAppKit(options) {
+     });
+ }
+ export { AppKit };
++export { UniversalAdapter } from '../src/universal-adapter/client.js';
+ //# sourceMappingURL=index.js.map
+diff --git a/node_modules/@reown/appkit/dist/types/exports/index.d.ts b/node_modules/@reown/appkit/dist/types/exports/index.d.ts
+index c7fc936..6667e5d 100644
+--- a/node_modules/@reown/appkit/dist/types/exports/index.d.ts
++++ b/node_modules/@reown/appkit/dist/types/exports/index.d.ts
+@@ -7,4 +7,5 @@ export { CoreHelperUtil } from '@reown/appkit-controllers';
+ export type CreateAppKit = Omit<AppKitOptions, 'sdkType' | 'sdkVersion' | 'basic'>;
+ export declare function createAppKit(options: CreateAppKit): AppKit;
+ export { AppKit };
++export { UniversalAdapter } from '../src/universal-adapter/client.js';
+ export type { AppKitOptions };

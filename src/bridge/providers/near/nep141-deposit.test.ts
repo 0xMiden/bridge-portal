@@ -1,0 +1,123 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { base58 } from "@scure/base";
+import { sha256 } from "@noble/hashes/sha256";
+import { KeyPair, Signature, SignedTransaction, Transaction } from "near-api-js";
+import { findBridgeRoute } from "../../core/routes";
+import type { TransferSubmission } from "../../core/submission";
+import { createActivity } from "../../../app/lib/bridge-presentation";
+import { prepareNep141Deposit } from "./nep141-deposit";
+import { nearMonitor } from "./tracking";
+import { nearQuoteSchema } from "./schema";
+import fixtures from "../../../../test/fixtures/near-mainnet-usdc.json";
+
+const quote = nearQuoteSchema.parse(fixtures.receive.prepared);
+const sender = quote.quoteRequest.refundTo;
+const route = findBridgeRoute("mainnet:near-near-usdc-to-miden-usdcx")!;
+const hash = base58.encode(new Uint8Array(32).fill(42));
+const contract = fixtures.receive.prepared.quoteRequest.originAsset.slice("nep141:".length);
+const storageCost = "1250000000000000000000";
+afterEach(() => vi.unstubAllGlobals());
+
+function deposit(response: "intended" | "different transaction" | "different key", registered = true) {
+  const key = KeyPair.fromRandom("ed25519");
+  const signed: Transaction[] = [];
+  const broadcasts: SignedTransaction[] = [];
+  const request = vi.fn(async ({ method, params }: { method: string; params: object }, chain: string) => {
+    expect(chain).toBe("near:mainnet");
+    if (method === "near_getAccounts") return [{ accountId: sender, publicKey: key.getPublicKey().toString() }];
+    expect(method).toBe("near_signTransactions");
+    const { transactions } = params as { transactions: { type: "Buffer"; data: number[] }[] };
+    expect(transactions).toHaveLength(1);
+    expect(transactions[0].type).toBe("Buffer");
+    const tx = Transaction.decode(Uint8Array.from(transactions[0].data));
+    signed.push(tx);
+    if (response === "different transaction") tx.receiverId = "other-token.near";
+    const signer = response === "different key" ? KeyPair.fromRandom("ed25519") : key;
+    const signature = new Signature({ keyType: key.getPublicKey().keyType, data: signer.sign(sha256(tx.encode())).signature });
+    return [new SignedTransaction({ transaction: tx, signature }).encode()];
+  });
+  const provider = { request, on: vi.fn(), removeListener: vi.fn(), session: {
+    topic: "test", expiry: Math.ceil(Date.now() / 1000) + 1000,
+    namespaces: { near: { accounts: [`near:mainnet:${sender}`], methods: ["near_getAccounts", "near_signTransactions"] } },
+  } };
+  vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
+    const { method, params } = JSON.parse(String(init.body));
+    let result;
+    if (method === "send_tx") {
+      broadcasts.push(SignedTransaction.decode(Buffer.from(params.signed_tx_base64, "base64")));
+      result = { final_execution_status: "INCLUDED" };
+    } else if (params.request_type === "view_access_key") {
+      result = { nonce: 7, permission: "FullAccess", block_hash: hash };
+    } else {
+      const views: Record<string, unknown> = { ft_balance_of: quote.quote.amountIn,
+        storage_balance_of: registered ? { total: storageCost } : null, storage_balance_bounds: { min: storageCost } };
+      result = { result: Array.from(Buffer.from(JSON.stringify(views[params.method_name]))) };
+    }
+    return Response.json({ result });
+  });
+  const accounts = { externalAddress: sender, midenAccount: quote.quoteRequest.recipient };
+  const input: TransferSubmission = {
+    ...accounts, amount: "20", routeId: route.id, insufficientBalance: false, sourceBalance: "20", midenAsset: null,
+    midenWallet: { connected: true, address: accounts.midenAccount },
+    externalWallet: { family: "near", address: sender, connected: true, assertAccount: vi.fn(), provider },
+    quote: { kind: "near", authorization: quote, request: { ...accounts, routeId: route.id, amount: "20" },
+      received: quote.quote.amountOutFormatted, validity: { kind: "time", expiresAt: Date.parse(quote.quoteRequest.deadline) } },
+  };
+  if (route.source.kind !== "nep141") throw new Error("Expected a NEAR token");
+  return { payment: prepareNep141Deposit(input, route.source, quote), signed, broadcasts, methods: provider.session.namespaces.near.methods };
+}
+
+it.each(["different transaction", "different key"] as const)("rejects a batch wallet response signing a %s before broadcast", async change => {
+  const { payment, signed, broadcasts } = deposit(change);
+  const sign = await payment.prepareSend();
+  await expect(sign()).rejects.toThrow("signature does not match");
+  expect(signed).toHaveLength(1);
+  expect(broadcasts).toHaveLength(0);
+});
+
+it("requires a new review when the token adds a registration cost", async () => {
+  const { payment, signed, broadcasts } = deposit("intended", false);
+  await expect(payment.prepareSend()).rejects.toThrow("storage cost increased");
+  expect(signed).toHaveLength(0);
+  expect(broadcasts).toHaveLength(0);
+});
+
+it("checks the current WalletConnect grant when opening the signing prompt", async () => {
+  const { payment, signed, methods } = deposit("intended");
+  const sign = await payment.prepareSend();
+  methods.splice(methods.indexOf("near_signTransactions"), 1);
+  await expect(sign()).rejects.toThrow("Enable transaction signing");
+  expect(signed).toHaveLength(0);
+});
+
+it("funds a registered recipient with one transfer through a batch-only wallet", async () => {
+  const { payment, broadcasts } = deposit("intended");
+  const sign = await payment.prepareSend();
+  const verified = await sign();
+  await verified.broadcast();
+  expect(broadcasts).toHaveLength(1);
+  const tx = broadcasts[0].transaction;
+  expect(tx.receiverId).toBe(contract);
+  expect(tx.actions.map(action => action.functionCall?.methodName)).toEqual(["ft_transfer"]);
+  expect(verified.hash).toBe(base58.encode(sha256(tx.encode())));
+});
+
+it("only records a final failure of the saved NEAR deposit while 1Click is unavailable", async () => {
+  const activity = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending" } });
+  let finality = "EXECUTED_OPTIMISTIC";
+  let observedHash = hash;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/near/status") return Response.json({}, { status: 503 });
+    expect(JSON.parse(String(init.body))).toMatchObject({ method: "tx", params: { tx_hash: hash, sender_account_id: sender } });
+    return Response.json({ result: { final_execution_status: finality,
+      transaction: { hash: observedHash, signer_id: sender, receiver_id: contract }, status: { Failure: { ActionError: {} } } } });
+  });
+  const observe = () => nearMonitor.observe(activity, new AbortController().signal);
+  expect((await observe()).patch.failureLeg).toBeUndefined();
+  finality = "FINAL";
+  observedHash = base58.encode(new Uint8Array(32).fill(43));
+  expect((await observe()).patch.failureLeg).toBeUndefined();
+  observedHash = hash;
+  expect((await observe()).patch).toMatchObject({ failureLeg: "source", near: { status: "FAILED" } });
+});

@@ -1,6 +1,7 @@
 import type { BitcoinConnector } from "@reown/appkit-adapter-bitcoin";
 import type { Connection } from "@solana/web3.js";
 import type { SolanaProvider } from "./solana/solana-wallet";
+import type { NearWalletProvider } from "./near/wallet";
 import { hasTransferAccounts, sameExternalAddress } from "../bridge/core/accounts";
 import { isEvmAsset } from "../bridge/core/assets";
 import { externalAsset, type BridgeRoute } from "../bridge/core/routes";
@@ -30,6 +31,7 @@ export function supportsBitcoinPayments(provider?: BitcoinProvider): provider is
 export type ExternalWallet = { connected: boolean; address: string } & (
   | { family: "evm"; provider?: EvmProvider }
   | { family: "solana"; provider?: SolanaProvider; connection?: Connection; assertAccount: (address: string) => void }
+  | { family: "near"; provider?: NearWalletProvider; assertAccount: (address: string) => void }
   | { family: "bitcoin"; provider?: BitcoinProvider; assertAccount: (address: string) => Promise<BitcoinConnector.AccountAddress> }
 );
 
@@ -51,7 +53,8 @@ export function validateBridgeWallet(route: BridgeRoute, input: TransferSubmissi
 /** Recheck the recipient account immediately before signing on Miden. */
 export async function assertRecipientAccount({ externalWallet: wallet, externalAddress }: TransferSubmission) {
   switch (wallet.family) {
-    case "solana": return wallet.assertAccount(externalAddress);
+    case "solana":
+    case "near":
     case "bitcoin": return wallet.assertAccount(externalAddress);
     case "evm": {
       const accounts = await wallet.provider?.request({ method: "eth_accounts" });

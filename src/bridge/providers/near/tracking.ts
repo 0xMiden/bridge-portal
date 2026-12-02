@@ -1,10 +1,26 @@
 import { formatUnits } from "viem";
-import type { ActivityMonitor } from "../../core/provider";
+import type { ActivityMonitor, ActivityObservation } from "../../core/provider";
+import type { Activity } from "../../core/models";
+import { nearDepositOutcome } from "../../near/rpc";
 import { nearPost, notifyNearDeposit } from "./client";
 import { nearStatusResponseSchema } from "./schema";
 import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote, validateNearTxHash } from "./quote";
 import { observeNearEvmSource } from "./evm-source";
 import { awaitsNearDeposit, missingNearSettlement } from "./operation";
+
+async function observeSource(activity: Activity, signal: AbortSignal): Promise<ActivityObservation> {
+  const asset = activity.routeSnapshot?.source;
+  if (asset?.kind !== "nep141") return observeNearEvmSource(activity, signal);
+  const operation = activity.near;
+  if (!activity.sourceTxHash || !operation || operation.submission === "confirmed") return { patch: {} };
+  try {
+    const status = await nearDepositOutcome(activity.sourceTxHash, operation.quote.quoteRequest.refundTo, asset.contractId, signal);
+    if (status === "failed") return { patch: { failureLeg: "source", near: { ...operation, status: "FAILED" } },
+      warning: "The token transfer failed on NEAR. Open the transaction in NearBlocks for details." };
+    if (status === "confirmed") return { patch: { near: { ...operation, submission: "confirmed" } } };
+  } catch { signal.throwIfAborted(); }
+  return { patch: {} };
+}
 
 export const nearMonitor: ActivityMonitor = {
   canPoll: (activity, refresh) => {
@@ -33,7 +49,7 @@ export const nearMonitor: ActivityMonitor = {
         ? status.swapDetails.originChainTxHashes[0].hash : undefined;
       const sourceActivity = !activity.sourceTxHash && detected ? { ...activity, sourceTxHash: detected } : activity;
       const source = activity.mode === "receive" && waiting && awaitsNearDeposit(operation.status)
-        ? await observeNearEvmSource(sourceActivity, signal) : { patch: {} };
+        ? await observeSource(sourceActivity, signal) : { patch: {} };
       if (source.patch.failureLeg === "source") return { ...source, patch: { sourceTxHash: detected, ...source.patch } };
       // A pending receipt gets one delayed notification retry. Only status establishes delivery.
       const retryAt = operation.notificationRetryAt;
@@ -63,7 +79,7 @@ export const nearMonitor: ActivityMonitor = {
       signal.throwIfAborted();
       // Independent chain evidence remains available when 1Click cannot return a valid status.
       const source = activity.mode === "receive" && awaitsNearDeposit(operation.status)
-        ? await observeNearEvmSource(activity, signal) : { patch: {} };
+        ? await observeSource(activity, signal) : { patch: {} };
       if (source.patch.failureLeg === "source") return source;
       return { patch: source.patch,
         warning: operation.status === "SUCCESS" ? "Delivery was confirmed. The settled amount could not be refreshed."

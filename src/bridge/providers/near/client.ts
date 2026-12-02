@@ -1,5 +1,5 @@
 import type { QuoteRequest, TransferQuote } from "../../core/quote";
-import { nearInput, nearQuoteResult, verifyNearQuote } from "./quote";
+import { nearInput, nearQuoteResult, validateNearDeposit, verifyNearQuote } from "./quote";
 import type { NearOperation, NearQuoteResponse } from "./schema";
 
 class NearHttpError extends Error {
@@ -39,6 +39,10 @@ export async function fetchNearQuote(input: QuoteRequest, dry: boolean, signal: 
 
 export async function prepareNearTransfer(input: QuoteRequest, signal: AbortSignal): Promise<TransferQuote> {
   const result = await fetchNearQuote(input, false, signal);
+  if (result.kind === "near" && input.route.source.kind === "nep141") {
+    const { nearStorageDeposit } = await import("../../near/rpc");
+    result.storageDeposit = await nearStorageDeposit(input.route.source.contractId, validateNearDeposit(result.authorization), signal);
+  }
   return { ...result, request: { routeId: input.route.id, recovery: input.route.recovery, amount: input.amount,
     midenAccount: input.midenAccount, externalAddress: input.externalAddress } };
 }

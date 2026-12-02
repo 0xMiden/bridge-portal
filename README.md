@@ -19,15 +19,23 @@ Architecture decisions are recorded under [docs/decisions/](docs/decisions/) —
 e.g. [why we ship single-thread WASM without cross-origin isolation
 (no COOP/COEP)](docs/decisions/wasm-threading-coop-coep.md).
 
-NEAR Intents supports 13 Miden ↔ EVM pairs, native Bitcoin ↔ Miden wBTC, and
-four Solana mainnet pairs. Solana SOL, USDC, USDT and xBTC bridge to Miden
-WSOL, USDCx, USDT and wBTC respectively, in both directions. Each direction
-follows its `bridgeIn` or `bridgeOut` setting.
+NEAR Intents supports 22 mainnet pairs in both directions. Thirteen connect
+Miden to EVM chains, and one connects Miden wBTC to native Bitcoin. Solana SOL,
+USDC, USDT and xBTC bridge to Miden WSOL, USDCx, USDT and wBTC respectively.
+On NEAR, USDC bridges to Miden USDCx, and USDT, wBTC and ETH bridge to their
+Miden counterparts. Each direction follows its `bridgeIn` or `bridgeOut` setting.
 
 Connect a Solana mainnet wallet to receive withdrawals or fund deposits. SOL
 deposits send the quoted lamports. SPL deposits transfer the quoted token units
 and create the deposit address’s associated token account when needed. The
 source wallet pays transaction fees and any account rent in SOL.
+
+Connect a NEAR mainnet wallet through WalletConnect to receive funds from Bread.
+Depositing from NEAR requires account access and transaction signing. The review
+shows the storage deposit when the NEP-141 contract needs to register the quoted
+deposit account. The portal saves the signed transaction's hash before broadcasting.
+The [Reown AppKit patch](patches/@reown+appkit+1.8.20.patch) exposes its built-in
+universal adapter so NEAR can share the wallet modal.
 
 To deposit BTC, connect a mainnet wallet that supports direct Bitcoin payments
 and approve the quoted satoshi amount. To withdraw wBTC to that account, approve the

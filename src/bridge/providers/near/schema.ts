@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { bitcoinAddressSchema } from "../../bitcoin/address";
 import { solanaAddressSchema, solanaSignatureSchema } from "../../solana/address";
+import { nearAccountId, nearTransactionHash } from "../../near/chain";
 import { normalizeMidenAccountHex } from "../../miden-address";
 
 export const nearCorrelationId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
@@ -10,7 +11,7 @@ export const nearEvmAddress = z.string().regex(/^0x[\da-f]{40}$/i).refine(value 
 export const nearMidenAddress = z.string().max(256).regex(/^mm1[02-9ac-hj-np-z]+(?:_qr7qqq9wr6w)?$/).refine(value => {
   try { normalizeMidenAccountHex(value); return true; } catch { return false; }
 }, "Invalid Miden mainnet address");
-const chainAddress = z.union([nearMidenAddress, nearEvmAddress, bitcoinAddressSchema, solanaAddressSchema]);
+const chainAddress = z.union([nearMidenAddress, nearEvmAddress, bitcoinAddressSchema, solanaAddressSchema, nearAccountId]);
 
 export const nearInputSchema = z.strictObject({
   routeId: z.string().min(1).max(200), mode: z.enum(["send", "receive"]),
@@ -44,7 +45,7 @@ export const nearPrepareInputSchema = nearInputSchema.extend({ quote: nearQuoteS
 
 export const nearStatusSchema = z.enum(["PENDING_DEPOSIT", "KNOWN_DEPOSIT_TX", "INCOMPLETE_DEPOSIT", "PROCESSING", "SUCCESS", "REFUNDED", "FAILED"]);
 export type NearStatus = z.infer<typeof nearStatusSchema>;
-const txHash = z.union([z.string().regex(/^(?:0x)?[\da-f]{64}$/i), solanaSignatureSchema]);
+const txHash = z.union([z.string().regex(/^(?:0x)?[\da-f]{64}$/i), solanaSignatureSchema, nearTransactionHash]);
 const tx = z.object({ hash: txHash });
 export const nearStatusResponseSchema = z.object({
   correlationId: nearCorrelationId, status: nearStatusSchema, quoteResponse: nearQuoteSchema,

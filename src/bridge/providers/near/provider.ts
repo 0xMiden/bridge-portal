@@ -54,7 +54,8 @@ const send: ProviderDirection = {
   },
   consumeNote: false, tracking: "automatic", pollMs: 5_000,
   activityDetails: activity => ({
-    sourceHash: activity.sourceTxHash, destinationHash: activity.near?.status === "SUCCESS" ? activity.destinationTxHash : undefined,
+    sourceHash: activity.near?.submission === "not_sent" ? undefined : activity.sourceTxHash,
+    destinationHash: activity.near?.status === "SUCCESS" ? activity.destinationTxHash : undefined,
     destinationKind: "tx", received: receivedAmount(activity),
     networkFee: activity.near?.networkFee,
     settlementPending: missingNearSettlement(activity),
@@ -93,6 +94,7 @@ const receive: ProviderDirection = {
   fees: route => {
     const fees = send.fees(route);
     if (route?.source.network === "solana") return { ...fees, networkFee: "Paid in SOL" };
+    if (route?.source.network === "near") return { ...fees, networkFee: "NEAR gas" };
     if (isEvmAsset(route?.source)) return { ...fees, networkFee: `${evmNetworks[route.source.network].name} gas`,
       sepoliaGasUnits: route.source.kind === "native" ? 21_000 : 65_000 };
     return { ...fees, networkFee: "Paid in your source wallet" };

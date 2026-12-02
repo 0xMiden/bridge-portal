@@ -1,5 +1,6 @@
 import { bitcoinTxHashSchema } from "../../bridge/bitcoin/address";
 import { solanaSignatureSchema } from "../../bridge/solana/address";
+import { nearExplorer, nearTransactionHash } from "../../bridge/near/chain";
 import { transactionHashSchema } from "../../bridge/evm/evm-schema";
 import { midenNetworks } from "../../config/environment";
 import { evmNetworks } from "../../config/evm-networks";
@@ -60,6 +61,7 @@ export const explorerUrls = {
 };
 
 export const networkLabels: Record<BridgeNetwork, string> = {
+  near: "NEAR",
   bitcoin: "Bitcoin",
   solana: "Solana",
   polygon: "Polygon",
@@ -207,6 +209,10 @@ export interface ExplorerLink {
 
 function externalExplorer(asset: BridgeAsset | undefined, hash: string | undefined): ExplorerLink {
   const network = asset && asset.kind !== "miden" ? asset.network : "sepolia";
+  if (network === "near") {
+    const tx = nearTransactionHash.safeParse(hash).data;
+    return { label: `View on ${nearExplorer.name}`, href: tx ? `${nearExplorer.url}/txns/${tx}` : undefined, available: Boolean(tx) };
+  }
   const explorer = network === "bitcoin" ? bitcoinExplorer : network === "solana" ? solanaExplorer : evmNetworks[network].blockExplorers.default;
   const tx = network === "bitcoin" ? bitcoinTxHashSchema.safeParse(hash).data
     : network === "solana" ? solanaSignatureSchema.safeParse(hash).data : fullHash(hash);

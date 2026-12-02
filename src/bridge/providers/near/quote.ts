@@ -2,6 +2,7 @@ import { QuoteRequest as OneClickQuoteRequest, verifyQuoteSignature, type QuoteR
 import { formatUnits } from "viem";
 import { bitcoinAddressSchema, bitcoinTxHashSchema } from "../../bitcoin/address";
 import { solanaAddressSchema, solanaSignatureSchema } from "../../solana/address";
+import { nearAccountId, nearTransactionHash } from "../../near/chain";
 import { isEvmAsset, type BridgeAsset } from "../../core/assets";
 import { transactionHashSchema } from "../../evm/evm-schema";
 import { nearConfig, nearReceiptPairs } from "../../../config/near/config";
@@ -82,6 +83,7 @@ function addressSchemaFor(asset: BridgeAsset) {
   if (isEvmAsset(asset)) return nearEvmAddress;
   if (asset.network === "bitcoin") return bitcoinAddressSchema;
   if (asset.network === "solana") return solanaAddressSchema;
+  if (asset.network === "near") return nearAccountId;
   if (asset.kind === "miden") return nearMidenAddress;
   throw new Error("Unsupported NEAR address network.");
 }
@@ -152,6 +154,7 @@ export function nearTrackingInput(routeId: string, quote: NearQuoteResponse, { m
 export function validateNearTxHash(asset: BridgeAsset, hash: string) {
   if (asset.network === "bitcoin") return bitcoinTxHashSchema.parse(hash);
   if (asset.network === "solana") return solanaSignatureSchema.parse(hash);
+  if (asset.network === "near") return nearTransactionHash.parse(hash);
   if (isEvmAsset(asset) || asset.kind === "miden") return transactionHashSchema.parse(hash);
   throw new Error("Unsupported NEAR transaction network.");
 }

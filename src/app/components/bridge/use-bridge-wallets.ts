@@ -7,6 +7,9 @@ import { evmNetworks } from "../../../config/evm-networks";
 import type { EvmProvider } from "../../../wallets/evm/evm-wallet";
 import { useMidenWallet } from "../../../wallets/miden/useMidenWallet";
 import { useBitcoinWallet } from "../../../wallets/bitcoin/useBitcoinWallet";
+import { useNearWallet } from "../../../wallets/near/useNearWallet";
+import { nearNamespace } from "../../../wallets/near/network";
+import { nearExplorer } from "../../../bridge/near/chain";
 import { useSolanaWallet } from "../../../wallets/solana/useSolanaWallet";
 import { bitcoinExplorer, solanaExplorer } from "../../lib/bridge-presentation";
 import { errorMessage } from "../../lib/wallet-errors";
@@ -28,6 +31,7 @@ export function useBridgeWallets(route: BridgeRoute) {
   const [error, setError] = useState("");
   const bitcoinWallet = useBitcoinWallet(route.source.network === "bitcoin");
   const solanaWallet = useSolanaWallet(route.source.network === "solana");
+  const nearWallet = useNearWallet(route.source.network === "near");
   const asset = externalAsset(route);
   const evmAddress = isConnected && address ? address : "";
   const midenAccount = miden.connected ? miden.address : "";
@@ -42,6 +46,10 @@ export function useBridgeWallets(route: BridgeRoute) {
 
   function externalWallet() {
     const balance = { balance: undefined, balanceText: "", balanceUnavailable: false };
+    if (asset.network === "near") return {
+      ...nearWallet, ...balance, family: "near" as const, namespace: nearNamespace,
+      networkLabel: "NEAR", explorer: nearExplorer,
+    };
     if (asset.network === "solana") return {
       ...solanaWallet, ...balance, family: "solana" as const, namespace: "solana" as const,
       networkLabel: "Solana", explorer: solanaExplorer,
