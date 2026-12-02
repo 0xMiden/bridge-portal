@@ -120,4 +120,14 @@ export function saveActivities(activities: Activity[]) {
 export const activityPersistence: ActivityPersistence = {
   read: loadStoredActivities,
   write: saveActivities,
+  withWriteLock(transaction) {
+    const locks = window.navigator?.locks;
+    if (!locks) {
+      transaction();
+      return;
+    }
+    void locks.request(activityStorageKey, transaction).catch(() => {
+      // Keep the changes pending if the browser refuses the lock.
+    });
+  },
 };

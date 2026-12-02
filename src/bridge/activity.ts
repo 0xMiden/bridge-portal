@@ -40,6 +40,7 @@ export function applyActivityPatch(activity: Activity, patch: Partial<Activity>)
 export interface ActivityPersistence {
   read(): Activity[];
   write(activities: Activity[]): void;
+  withWriteLock?(transaction: () => void): void;
 }
 
 export type ActivityReceipt = {
@@ -89,6 +90,13 @@ export class ActivityStore {
 
   /** Restore history and replay only unsaved changes onto the latest durable rows. */
   sync = () => {
+    if (this.persistence.withWriteLock && this.snapshot.receipts.some(receipt => receipt.unsavedChanges)) {
+      return this.persistence.withWriteLock(this.syncStored);
+    }
+    this.syncStored();
+  };
+
+  private syncStored = () => {
     let receipts = this.snapshot.receipts;
     try {
       const stored = new Map(this.persistence.read().map(activity => [activity.id, { activity }]));

@@ -59,7 +59,7 @@ function LoadedActivity({ activity, monitorError, lastCheckedAt, refresh, receip
       </p>
       {!receiptSaved && (
         <ActivityNotice role="alert">
-          <p>This receipt could not be saved in your browser. Download it before refreshing or closing this tab. Do not submit the transfer again.</p>
+          <p>This receipt hasn&apos;t been saved yet. Download it before refreshing or closing this tab. Do not submit the transfer again.</p>
           <ButtonAnchor variant="secondary" className="secondary-button" download={`miden-bridge-${activity.id}.json`}
             href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(activity, null, 2))}`}>
             Download receipt
