@@ -49,6 +49,23 @@ it("sends exact native lamports with a fresh mainnet blockhash using the wallet'
   expect([transfer.fromPubkey.toBase58(), transfer.toPubkey.toBase58(), transfer.lamports]).toEqual([address, recipient, 123_456_789n]);
 });
 
+it("blocks a Solana payment when the wallet changes during blockhash lookup", async () => {
+  const test = setup();
+  let connectedAddress = address;
+  test.assertAccount.mockImplementation((reviewed: string) => {
+    if (connectedAddress !== reviewed) throw new Error("Solana wallet changed");
+  });
+  const deposit = await prepareSolanaDeposit(test.context, test.quote);
+  vi.mocked(test.connection.getLatestBlockhash).mockImplementationOnce(async () => {
+    connectedAddress = recipient;
+    return { blockhash: recipient, lastValidBlockHeight: 300 };
+  });
+
+  await expect(deposit.prepareSend()).rejects.toThrow("Solana wallet changed");
+  expect(test.send).not.toHaveBeenCalled();
+  expect(test.provider.signAndSendTransaction).not.toHaveBeenCalled();
+});
+
 it("stops a deposit on a different RPC cluster or when the payment cannot cover rent and fees", async () => {
   const test = setup();
   test.genesis.mockResolvedValueOnce("EtWTRABZaYq6iMfeYKouRu166VU2xqa1");
