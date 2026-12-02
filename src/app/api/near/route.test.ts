@@ -337,6 +337,28 @@ it.each([
 });
 
 it.each([
+  "mainnet:near-miden-wsol-to-solana-sol",
+  "mainnet:near-miden-usdcx-to-solana-usdc",
+])("rejects Solana output above u64 when preparing fresh and executable quotes: %s", async routeId => {
+  vi.useFakeTimers();
+  const input = { ...nearTestInput, routeId, externalAddress: solanaQuotes.send.prepared.quoteRequest.recipient };
+  const limit = (1n << 64n) - 1n;
+  const atLimit = nearQuoteFixture(input, false, { amountOut: limit.toString() });
+  expect((await prepare(request({ ...input, quote: atLimit }))).status).toBe(200);
+
+  const amountOut = (limit + 1n).toString();
+  const overflow = nearQuoteFixture(input, false, { amountOut });
+  expect((await prepare(request({ ...input, quote: overflow }))).status).toBe(400);
+  expect(fetcher).not.toHaveBeenCalled();
+
+  fetcher.mockResolvedValueOnce(Response.json(nearQuoteFixture(input, true, { amountOut })));
+  expect((await preview(request(input))).status).toBe(502);
+
+  fetcher.mockResolvedValueOnce(Response.json(nearStatus(overflow)));
+  expect((await status(request({ routeId, quote: overflow }))).status).toBe(200);
+});
+
+it.each([
   [bitcoinReceiveInput.routeId, bitcoinQuotes.receive.prepared, "ab".repeat(32)],
   ["mainnet:near-solana-usdc-to-miden-usdcx", solanaQuotes.receive.prepared, "2".repeat(88)],
 ])("relays the native transaction identifier for %s and rejects a hash from another chain", async (routeId, fixture, txHash) => {

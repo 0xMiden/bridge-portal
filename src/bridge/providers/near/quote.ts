@@ -107,6 +107,9 @@ export function verifySignedNearQuote(response: NearQuoteResponse, input: NearIn
     throw new Error("NEAR returned invalid transfer amounts.");
   }
   if (input.mode === "receive" && BigInt(quote.amountOut) > MIDEN_MAX_AMOUNT) throw new Error("Output exceeds Miden's transfer limit.");
+  if (requireLive && pair.destination.network === "solana" && BigInt(quote.amountOut) > (1n << 64n) - 1n) {
+    throw new Error("Output exceeds Solana's transfer limit.");
+  }
   if (!dry && !quote.depositAddress) throw new Error("NEAR did not return a deposit address.");
   if (quote.depositAddress) {
     addressSchemaFor(pair.source).parse(quote.depositAddress);
