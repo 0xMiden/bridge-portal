@@ -1,6 +1,7 @@
 import { QuoteRequest as OneClickQuoteRequest, verifyQuoteSignature, type QuoteResponse } from "@defuse-protocol/one-click-sdk-typescript";
 import { formatUnits } from "viem";
 import { bitcoinAddressSchema, bitcoinTxHashSchema } from "../../bitcoin/address";
+import { solanaAddressSchema, solanaSignatureSchema } from "../../solana/address";
 import { isEvmAsset, type BridgeAsset } from "../../core/assets";
 import { transactionHashSchema } from "../../evm/evm-schema";
 import { nearConfig, nearReceiptPairs } from "../../../config/near/config";
@@ -51,6 +52,7 @@ export function nearRequest(input: NearInput, dry: boolean, deadline: string, pa
   const address = addressSchemaFor(external).parse(input.externalAddress);
   const amount = nearSourceUnits(input.amount, pair.source.decimals);
   if (pair.mode === "send" && BigInt(amount) > MIDEN_MAX_AMOUNT) throw new Error("Amount is outside Miden's transfer limits.");
+  if (pair.source.network === "solana" && BigInt(amount) > (1n << 64n) - 1n) throw new Error("Amount exceeds Solana's transfer limit.");
   return {
     dry, swapType: OneClickQuoteRequest.swapType.EXACT_INPUT, slippageTolerance: 100 as const,
     originAsset: pair.source.assetId, destinationAsset: pair.destination.assetId,
@@ -79,6 +81,7 @@ export function nearQuoteExpiry(response: NearQuoteResponse) {
 function addressSchemaFor(asset: BridgeAsset) {
   if (isEvmAsset(asset)) return nearEvmAddress;
   if (asset.network === "bitcoin") return bitcoinAddressSchema;
+  if (asset.network === "solana") return solanaAddressSchema;
   if (asset.kind === "miden") return nearMidenAddress;
   throw new Error("Unsupported NEAR address network.");
 }
@@ -145,6 +148,7 @@ export function nearTrackingInput(routeId: string, quote: NearQuoteResponse, { m
 
 export function validateNearTxHash(asset: BridgeAsset, hash: string) {
   if (asset.network === "bitcoin") return bitcoinTxHashSchema.parse(hash);
+  if (asset.network === "solana") return solanaSignatureSchema.parse(hash);
   if (isEvmAsset(asset) || asset.kind === "miden") return transactionHashSchema.parse(hash);
   throw new Error("Unsupported NEAR transaction network.");
 }

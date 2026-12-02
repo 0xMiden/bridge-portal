@@ -10,6 +10,7 @@ import { verifyQuoteSignature } from "@defuse-protocol/one-click-sdk-typescript"
 import * as configs from "../../../config/bridge-config";
 import { nearConfig } from "../../../config/near/config";
 import bitcoinQuotes from "../../../../test/fixtures/near-bitcoin.json";
+import solanaQuotes from "../../../../test/fixtures/near-solana.json";
 import { nearQuoteSchema } from "../../../bridge/providers/near/schema";
 
 vi.mock("@defuse-protocol/one-click-sdk-typescript", async importOriginal => {
@@ -335,10 +336,12 @@ it.each([
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("relays a Bitcoin txid and accepts its native hash in status without changing EVM hash validation", async () => {
-  const quote = nearQuoteFixture(bitcoinReceiveInput);
-  const txHash = "ab".repeat(32);
-  const body = { routeId: bitcoinReceiveInput.routeId, quote, txHash };
+it.each([
+  [bitcoinReceiveInput.routeId, bitcoinQuotes.receive.prepared, "ab".repeat(32)],
+  ["mainnet:near-solana-usdc-to-miden-usdcx", solanaQuotes.receive.prepared, "2".repeat(88)],
+])("relays the native transaction identifier for %s and rejects a hash from another chain", async (routeId, fixture, txHash) => {
+  const quote = nearQuoteSchema.parse(fixture);
+  const body = { routeId, quote, txHash };
   fetcher.mockResolvedValueOnce(Response.json({ ...nearStatus(quote, "KNOWN_DEPOSIT_TX"),
     swapDetails: { originChainTxHashes: [{ hash: txHash }], destinationChainTxHashes: [] } }));
   expect((await deposit(request(body))).status).toBe(200);

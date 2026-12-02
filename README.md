@@ -19,8 +19,16 @@ Architecture decisions are recorded under [docs/decisions/](docs/decisions/) —
 e.g. [why we ship single-thread WASM without cross-origin isolation
 (no COOP/COEP)](docs/decisions/wasm-threading-coop-coep.md).
 
-NEAR Intents supports 13 Miden ↔ EVM pairs and native BTC on Bitcoin mainnet ↔
-wBTC on Miden. Each direction follows its `bridgeIn` or `bridgeOut` setting.
+NEAR Intents supports 13 Miden ↔ EVM pairs, native Bitcoin ↔ Miden wBTC, and
+four Solana mainnet pairs. Solana SOL, USDC, USDT and xBTC bridge to Miden
+WSOL, USDCx, USDT and wBTC respectively, in both directions. Each direction
+follows its `bridgeIn` or `bridgeOut` setting.
+
+Connect a Solana mainnet wallet to receive withdrawals or fund deposits. SOL
+deposits send the quoted lamports. SPL deposits transfer the quoted token units
+and create the deposit address’s associated token account when needed. The
+source wallet pays transaction fees and any account rent in SOL.
+
 To deposit BTC, connect a mainnet wallet that supports direct Bitcoin payments
 and approve the quoted satoshi amount. To withdraw wBTC to that account, approve the
 Miden deposit in Bread. The portal saves the receipt before either wallet prompt

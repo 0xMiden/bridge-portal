@@ -1,4 +1,5 @@
 import v1 from "./v1.json" with { type: "json" };
+import solanaPairs from "./solana.json" with { type: "json" };
 
 // Polygon moved these same six-decimal contracts to the Omni Bridge asset IDs.
 const polygonPins = new Map([
@@ -16,8 +17,9 @@ const v2 = {
 
 export const activeNearRelease = {
   ...v2,
-  version: 3,
-  evidenceDate: "2026-11-23",
+  version: 4,
+  evidenceDate: "2026-12-02",
+  routes: [...v2.routes, ...solanaPairs],
   // The sender can reclaim an unconsumed note after roughly five hours.
   funding: { ...v2.funding, script: "p2ide", reclaimBlocks: 5_200 },
 };

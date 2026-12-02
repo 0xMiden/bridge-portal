@@ -10,11 +10,12 @@ import {
   projectId,
   wagmiAdapter,
   bitcoinAdapter,
+  solanaAdapter,
 } from "./appkit-config";
 
 // Must run once at module scope, not inside the component.
 export const appKit = createAppKit({
-  adapters: [wagmiAdapter, bitcoinAdapter],
+  adapters: [wagmiAdapter, bitcoinAdapter, solanaAdapter],
   networks,
   projectId,
   metadata,

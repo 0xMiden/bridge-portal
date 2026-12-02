@@ -20,6 +20,7 @@ export function priceSymbol(symbol: string): PriceSymbol | null {
     case "USDT0":
     case "USDT": return "USDT";
     case "CBBTC":
+    case "XBTC":
     case "BTC": return "BTC";
     case "WBTC": return "WBTC";
     case "WSOL":

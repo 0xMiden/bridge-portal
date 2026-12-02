@@ -19,9 +19,9 @@ afterEach(() => vi.restoreAllMocks());
 it.each(routesForEnvironment("mainnet").filter(route => route.provider === "near" && route.mode === "receive" && !route.disabled))(
   "can value an incoming deposit for $id", route => {
     vi.spyOn(Date, "now").mockReturnValue(now);
-    const markets = prices({ ETH: "3000", WBTC: "60000", BTC: "60000", USDC: "1", USDT: "1", POL: "0.2" });
+    const markets = prices({ ETH: "3000", WBTC: "60000", BTC: "60000", SOL: "80", USDC: "1", USDT: "1", POL: "0.2" });
     const requested = priceSymbolsForBalanceCap(route, {});
-    const aliases: Record<string, PriceSymbol> = { cbBTC: "BTC", USDT0: "USDT" };
+    const aliases: Record<string, PriceSymbol> = { cbBTC: "BTC", xBTC: "BTC", USDT0: "USDT" };
     expect(requested).toEqual([aliases[route.source.symbol] ?? route.source.symbol.toUpperCase()]);
     const symbol = requested[0];
     const market = { [symbol]: markets[symbol] };

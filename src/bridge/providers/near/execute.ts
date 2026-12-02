@@ -85,6 +85,10 @@ async function notifyDeposit(context: SubmissionContext, operation: ReturnType<t
 async function prepareExternalDeposit(context: SubmissionContext, quote: NearQuoteResponse) {
   const source = context.route.source;
   if (source.network === "bitcoin") return prepareBitcoinDeposit(context.input, quote);
+  if (source.network === "solana") {
+    const { prepareSolanaDeposit } = await import("./solana-deposit");
+    return prepareSolanaDeposit(context, quote);
+  }
   if (isEvmAsset(source)) {
     const { prepareEvmDeposit } = await import("./evm-deposit");
     return prepareEvmDeposit(context, quote);

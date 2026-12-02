@@ -1,6 +1,7 @@
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
 import { BitcoinAdapter } from "@reown/appkit-adapter-bitcoin";
-import { sepolia, baseSepolia, arbitrumSepolia, mainnet, base, arbitrum, polygon, robinhood, bitcoin } from "@reown/appkit/networks";
+import { SolanaAdapter } from "@reown/appkit-adapter-solana";
+import { sepolia, baseSepolia, arbitrumSepolia, mainnet, base, arbitrum, polygon, robinhood, bitcoin, solana } from "@reown/appkit/networks";
 import type { AppKitNetwork } from "@reown/appkit/networks";
 import { arcTestnet, arcMainnet } from "../config/arc";
 import { evmReadTransport } from "../bridge/evm/transport";
@@ -9,8 +10,9 @@ import { SITE_DESCRIPTION, SITE_NAME } from "../config/site";
 export const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID!;
 
 const evmNetworks: [AppKitNetwork, ...AppKitNetwork[]] = [sepolia, arcTestnet, baseSepolia, arbitrumSepolia, mainnet, arcMainnet, base, arbitrum, polygon, robinhood];
-export const networks: [AppKitNetwork, ...AppKitNetwork[]] = [...evmNetworks, bitcoin];
+export const networks: [AppKitNetwork, ...AppKitNetwork[]] = [...evmNetworks, bitcoin, solana];
 export const bitcoinAdapter = new BitcoinAdapter({ projectId });
+export const solanaAdapter = new SolanaAdapter();
 
 export const wagmiAdapter = new WagmiAdapter({
   networks: evmNetworks,
