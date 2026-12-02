@@ -8,6 +8,41 @@ index 2703806..95ee30e 100644
  export { AppKit };
 +export { UniversalAdapter } from '../src/universal-adapter/client.js';
  //# sourceMappingURL=index.js.map
+diff --git a/node_modules/@reown/appkit/dist/esm/src/client/appkit-base-client.js b/node_modules/@reown/appkit/dist/esm/src/client/appkit-base-client.js
+index c0f8b28..b7d9460 100644
+--- a/node_modules/@reown/appkit/dist/esm/src/client/appkit-base-client.js
++++ b/node_modules/@reown/appkit/dist/esm/src/client/appkit-base-client.js
+@@ -1261,7 +1261,7 @@ export class AppKitBaseClient {
+             if (!adapter) {
+                 return;
+             }
+-            const namespaceAccounts = this.universalProvider?.session?.namespaces?.[chainNamespace]?.accounts || [];
++            const namespaceAccounts = WcHelpersUtil.getWalletConnectCaipAccounts(this.universalProvider, chainNamespace);
+             // We try and find the address for this network in the session object.
+             const activeChainId = ChainController.state.activeCaipNetwork?.id;
+             const sessionAddress = namespaceAccounts.find(account => {
+diff --git a/node_modules/@reown/appkit/dist/esm/src/universal-adapter/client.js b/node_modules/@reown/appkit/dist/esm/src/universal-adapter/client.js
+index 8707077..1f8f765 100644
+--- a/node_modules/@reown/appkit/dist/esm/src/universal-adapter/client.js
++++ b/node_modules/@reown/appkit/dist/esm/src/universal-adapter/client.js
+@@ -2,7 +2,7 @@ import bs58 from 'bs58';
+ import { toHex } from 'viem';
+ import { ConstantsUtil } from '@reown/appkit-common';
+ import { ChainController, ConstantsUtil as CoreConstantsUtil, CoreHelperUtil } from '@reown/appkit-controllers';
+-import { AdapterBlueprint, WalletConnectConnector } from '@reown/appkit-controllers';
++import { AdapterBlueprint, WalletConnectConnector, WcHelpersUtil } from '@reown/appkit-controllers';
+ import { WcConstantsUtil } from '../utils/ConstantsUtil.js';
+ export class UniversalAdapter extends AdapterBlueprint {
+     async setUniversalProvider(universalProvider) {
+@@ -46,7 +46,7 @@ export class UniversalAdapter extends AdapterBlueprint {
+     }
+     async getAccounts({ namespace }) {
+         const provider = this.provider;
+-        const caipAccounts = (provider?.session?.namespaces?.[namespace]?.accounts || []).filter((account, index, self) => self.indexOf(account) === index);
++        const caipAccounts = Array.from(new Set(WcHelpersUtil.getWalletConnectCaipAccounts(provider, namespace)));
+         return Promise.resolve({
+             accounts: caipAccounts.map(caipAddress => CoreHelperUtil.createAccount({
+                 caipAddress,
 diff --git a/node_modules/@reown/appkit/dist/types/exports/index.d.ts b/node_modules/@reown/appkit/dist/types/exports/index.d.ts
 index c7fc936..6667e5d 100644
 --- a/node_modules/@reown/appkit/dist/types/exports/index.d.ts

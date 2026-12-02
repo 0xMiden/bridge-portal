@@ -5,6 +5,7 @@ import { activityRoute, findBridgeRoute, routesForEnvironment } from "../../brid
 import { currentBridgeConfig } from "../../config/bridge-config";
 import bitcoinQuotes from "../../../test/fixtures/near-bitcoin.json";
 import solanaQuotes from "../../../test/fixtures/near-solana.json";
+import nearMainnetQuotes from "../../../test/fixtures/near-mainnet-usdc.json";
 import { nearQuoteSchema } from "../../bridge/providers/near/schema";
 import {
   activityPersistence, activityStorageKey, loadStoredActivities, loadStoredMode, loadStoredRoute, loadStoredRouteId,
@@ -118,6 +119,21 @@ it.each([undefined, `0x${"ab".repeat(32)}`])("restores a Miden withdrawal whose 
   expect(restored.sourceTxHash).toBe(walletTx);
   expect(restored.midenNoteId).toBe(noteId);
   expect(restored.status).toBe("complete");
+});
+
+it.each([
+  [undefined, "signature"],
+  ["3qbR1eZRqXUWroWKKYhbDmR3FfqTHfqSU8zZSxtANzYh", "source_finality"],
+])("restores a NEAR deposit attempt with saved hash %s as %s", (sourceTxHash, status) => {
+  const route = findBridgeRoute("mainnet:near-near-usdc-to-miden-usdcx")!;
+  const quote = nearQuoteSchema.parse(nearMainnetQuotes.receive.prepared);
+  const receipt = createActivity(route, "20", { sourceTxHash,
+    near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending" },
+  });
+  saveActivities([receipt]);
+  const [restored] = loadStoredActivities();
+  expect(restored).toMatchObject({ status, near: { quote } });
+  expect(restored.sourceTxHash).toBe(sourceTxHash);
 });
 
 describe("route preferences", () => {

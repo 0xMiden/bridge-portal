@@ -4,17 +4,29 @@ import { nearRpcUrl, nearTransactionHash } from "./chain";
 
 const units = z.string().regex(/^(0|[1-9]\d{0,38})$/);
 const bytes = z.array(z.int().min(0).max(255)).max(32_768);
+const rpcId = "bridge-portal";
+const invalidTransactionResponse = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.literal(rpcId),
+  error: z.object({ name: z.literal("HANDLER_ERROR"), cause: z.object({ name: z.literal("INVALID_TRANSACTION") }) }),
+  result: z.undefined().optional(),
+});
+
+export class NearBroadcastRejected extends Error {}
 
 /** Talk to the pinned NEAR mainnet RPC. In particular, never retry a broadcast here. */
 export async function nearRpc(method: string, params: object, signal?: AbortSignal): Promise<unknown> {
   const timeout = AbortSignal.timeout(15_000);
   const response = await fetch(nearRpcUrl, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: "bridge-portal", method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId, method, params }),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) throw new Error("NEAR mainnet RPC is unavailable.");
   const payload = await response.json();
+  if (method === "send_tx" && invalidTransactionResponse.safeParse(payload).success) {
+    throw new NearBroadcastRejected("NEAR rejected the transaction.");
+  }
   if (payload.error || payload.result === undefined) throw new Error("NEAR mainnet could not confirm the request.");
   return payload.result;
 }

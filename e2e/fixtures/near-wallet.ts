@@ -66,7 +66,7 @@ async function localRelay(context: BrowserContext) {
 }
 
 export async function nearWalletPeer(page: Page, address: string, methods: string[], time: string,
-  answer: (request: WalletRequest) => Promise<unknown> | unknown) {
+  answer: (request: WalletRequest) => Promise<unknown> | unknown, namespace: "near" | "near:mainnet") {
   await localRelay(page.context());
   const peer = await page.context().newPage();
   await peer.route("https://wallet.test/", route => route.fulfill({ contentType: "text/html", body: "<title>NEAR test wallet</title>" }));
@@ -74,7 +74,7 @@ export async function nearWalletPeer(page: Page, address: string, methods: strin
   await peer.clock.setFixedTime(new Date(time));
   await peer.exposeFunction("answerNearRequest", answer);
   await peer.addScriptTag({ path: join(dirname(require.resolve("@walletconnect/sign-client")), "index.umd.js") });
-  await peer.evaluate(async ({ address, methods }) => {
+  await peer.evaluate(async ({ address, methods, namespace }) => {
     const client = await window["@walletconnect/sign-client"].SignClient.init({
       projectId: "00000000000000000000000000000000",
       metadata: { name: "NEAR test wallet", description: "", url: location.origin, icons: [] },
@@ -83,14 +83,14 @@ export async function nearWalletPeer(page: Page, address: string, methods: strin
     client.on("session_proposal", async ({ id, params }) => {
       if (!params.optionalNamespaces?.near?.chains?.includes("near:mainnet") ||
           !params.optionalNamespaces.near.methods.includes("near_signTransaction")) throw new Error("Missing NEAR proposal");
-      await client.approve({ id, namespaces: { near: { accounts: [`near:mainnet:${address}`], methods, events: ["accountsChanged", "chainChanged"] } } });
+      await client.approve({ id, namespaces: { [namespace]: { accounts: [`near:mainnet:${address}`], methods, events: ["accountsChanged", "chainChanged"] } } });
     });
     client.on("session_request", async ({ id, topic, params }) => {
       if (params.chainId !== "near:mainnet") throw new Error("Unexpected signing chain");
       const result = await window.answerNearRequest(params.request);
       await client.respond({ topic, response: { id, jsonrpc: "2.0", result } });
     });
-  }, { address, methods });
+  }, { address, methods, namespace });
   return {
     async connect() {
       await page.getByRole("button", { name: "Connect NEAR wallet" }).click();
@@ -102,13 +102,15 @@ export async function nearWalletPeer(page: Page, address: string, methods: strin
       await expect(page.getByRole("button", { name: "NEAR wallet menu" })).toHaveAttribute("data-connected", "true");
     },
     async changeAccount(next: string) {
-      await peer.evaluate(async account => {
+      await peer.evaluate(async ({ account, namespace }) => {
         const client = window.nearPeer;
         const { topic, namespaces } = client.session.getAll()[0];
-        const update = await client.update({ topic, namespaces: { near: { ...namespaces.near, accounts: [`near:mainnet:${account}`] } } });
+        const update = await client.update({ topic, namespaces: { ...namespaces,
+          [namespace]: { ...namespaces[namespace], accounts: [`near:mainnet:${account}`] },
+        } });
         await update.acknowledged();
         await client.emit({ topic, chainId: "near:mainnet", event: { name: "accountsChanged", data: [account] } });
-      }, next);
+      }, { account: next, namespace });
     },
   };
 }

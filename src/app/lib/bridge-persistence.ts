@@ -112,6 +112,12 @@ function normalizeStoredActivity(activity: Activity): Activity | undefined {
       const walletTx = activity.midenTxId !== activity.midenNoteId ? activity.midenTxId : undefined;
       activity = { ...activity, sourceTxHash: walletTx, txHash: walletTx ? shortAddress(walletTx) : "0xpending" };
     }
+    // Older NEAR deposits claimed an attempt at the signing prompt. Broadcast required a saved hash.
+    if (routeSnapshot.source.kind === "nep141" && near.submission === "attempted" && near.status === "PENDING_DEPOSIT" &&
+        activity.sourceTxHash === undefined && !near.originTxHashes?.length &&
+        near.notification === "pending" && near.notificationRetryAt === undefined) {
+      near.submission = "prepared";
+    }
     if (isEvmAsset(routeSnapshot.source) && (typeof activity.sourceTxHash !== "string" ||
         near.finalizedEvmTxHash?.toLowerCase() !== activity.sourceTxHash.toLowerCase())) {
       // Older receipts could stop tracking on an unfinalized cancellation or revert.

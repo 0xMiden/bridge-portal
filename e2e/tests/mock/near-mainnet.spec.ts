@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import { base58 } from "@scure/base";
 import { sha256 } from "@noble/hashes/sha256";
 import { KeyPair, Signature, SignedTransaction, Transaction } from "near-api-js";
@@ -15,8 +15,11 @@ const hash = base58.encode(new Uint8Array(32).fill(42));
 const storage = "1250000000000000000000";
 const usdc = "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1";
 const receiptKey = "miden.bridge.ui.activities.v3";
+const signingMethods = ["near_getAccounts", "near_signTransaction"];
 
-async function start(page: Page, mode: "send" | "receive", methods: string[], sign?: (tx: Transaction) => unknown) {
+async function start(page: Page, mode: "send" | "receive", methods: string[], {
+  sign, namespace = "near",
+}: { sign?: (tx: Transaction) => unknown; namespace?: "near" | "near:mainnet" } = {}) {
   const { prepared, preview } = fixtures[mode];
   await installWallets(page, { mainnetAssets: [{ faucetId: "0xe69e6ca6e39df1b10c1e5399399feb", amount: "40000000" }] });
   await stubNetwork(page);
@@ -44,7 +47,7 @@ async function start(page: Page, mode: "send" | "receive", methods: string[], si
       return sign(Transaction.decode(Uint8Array.from(encoded.data)));
     }
     throw new Error(`Unexpected wallet method ${method}`);
-  });
+  }, namespace);
   await page.goto("/");
   await page.locator('[data-wallet="miden"] .wallet-pill').click();
   await page.getByRole("menuitem", { name: "Connect wallet", exact: true }).click();
@@ -58,22 +61,19 @@ async function review(page: Page) {
   return page.getByRole("dialog", { name: /Review (send|receive)/ });
 }
 
-test("NEAR deposit signs exact USDC and storage terms and recovers a lost broadcast response", async ({ page }) => {
+function signTransaction(tx: Transaction) {
+  const signature = new Signature({ keyType: key.getPublicKey().keyType, data: key.sign(sha256(tx.encode())).signature });
+  return { type: "Buffer", data: Array.from(new SignedTransaction({ transaction: tx, signature }).encode()) };
+}
+
+async function mockNearDeposit(page: Page, send: (route: Route, signedHash: string) => Promise<void>, delivery?: () => string | undefined) {
   const { prepared } = fixtures.receive;
-  let signs = 0;
-  let broadcasts = 0;
-  let signedHash = "";
-  let delivered = false;
   await page.route("https://rpc.mainnet.fastnear.com/", async route => {
     const { method, params, id } = route.request().postDataJSON();
     if (method === "tx") return route.fulfill({ json: { id, jsonrpc: "2.0", result: { final_execution_status: "NONE" } } });
     if (method === "send_tx") {
-      broadcasts++;
       const signed = SignedTransaction.decode(Buffer.from(params.signed_tx_base64, "base64"));
-      signedHash = base58.encode(sha256(signed.transaction.encode()));
-      const rows = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), receiptKey);
-      expect(rows[0]).toMatchObject({ sourceTxHash: signedHash, near: { submission: "attempted" } });
-      return route.abort("connectionreset");
+      return send(route, base58.encode(sha256(signed.transaction.encode())));
     }
     let result: unknown;
     if (params.request_type === "view_access_key") result = { permission: "FullAccess", nonce: 10, block_hash: hash };
@@ -85,12 +85,30 @@ test("NEAR deposit signs exact USDC and storage terms and recovers a lost broadc
     }
     return route.fulfill({ json: { id, jsonrpc: "2.0", result } });
   });
-  await page.route("**/api/near/status", route => route.fulfill({ json: {
-    correlationId: "near-browser-status", quoteResponse: prepared, status: delivered ? "SUCCESS" : "PENDING_DEPOSIT",
-    updatedAt: prepared.timestamp, swapDetails: { originChainTxHashes: delivered ? [{ hash: signedHash }] : [],
-      destinationChainTxHashes: delivered ? [{ hash: `0x${"cd".repeat(32)}` }] : [], amountOut: delivered ? prepared.quote.amountOut : null },
-  } }));
-  await start(page, "receive", ["near_getAccounts", "near_signTransaction"], tx => {
+  await page.route("**/api/near/status", route => {
+    const deliveredHash = delivery?.();
+    return route.fulfill({ json: {
+      correlationId: "near-browser-status", quoteResponse: prepared, status: deliveredHash ? "SUCCESS" : "PENDING_DEPOSIT",
+      updatedAt: prepared.timestamp, swapDetails: { originChainTxHashes: deliveredHash ? [{ hash: deliveredHash }] : [],
+        destinationChainTxHashes: deliveredHash ? [{ hash: `0x${"cd".repeat(32)}` }] : [], amountOut: deliveredHash ? prepared.quote.amountOut : null },
+    } });
+  });
+}
+
+test("a chain-scoped NEAR wallet signs exact USDC and storage terms and recovers a lost broadcast response", async ({ page }) => {
+  const { prepared } = fixtures.receive;
+  let signs = 0;
+  let broadcasts = 0;
+  let signedHash = "";
+  let delivered = false;
+  await mockNearDeposit(page, async (route, txHash) => {
+    signedHash = txHash;
+    const rows = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), receiptKey);
+    expect(rows[0]).toMatchObject({ sourceTxHash: signedHash, near: { submission: "attempted" } });
+    await route.abort("connectionreset");
+    broadcasts++;
+  }, () => delivered ? signedHash : undefined);
+  await start(page, "receive", signingMethods, { namespace: "near:mainnet", sign: tx => {
     signs++;
     expect([tx.signerId, tx.receiverId, tx.nonce]).toEqual([sender, usdc, 11n]);
     const calls = tx.actions.map(action => action.functionCall!);
@@ -98,9 +116,8 @@ test("NEAR deposit signs exact USDC and storage terms and recovers a lost broadc
       ["storage_deposit", { account_id: prepared.quote.depositAddress, registration_only: true }, BigInt(storage)],
       ["ft_transfer", { receiver_id: prepared.quote.depositAddress, amount: "20000000" }, 1n],
     ]);
-    const signature = new Signature({ keyType: key.getPublicKey().keyType, data: key.sign(sha256(tx.encode())).signature });
-    return { type: "Buffer", data: Array.from(new SignedTransaction({ transaction: tx, signature }).encode()) };
-  });
+    return signTransaction(tx);
+  } });
   const dialog = await review(page);
   await expect(dialog.getByText("0.00125 NEAR")).toBeVisible();
   await dialog.getByRole("button", { name: "Confirm in wallet" }).click();
@@ -112,8 +129,75 @@ test("NEAR deposit signs exact USDC and storage terms and recovers a lost broadc
   expect([signs, broadcasts]).toEqual([1, 1]);
 });
 
-test("a NEAR wallet with account access alone blocks deposits and can review a payout", async ({ page }) => {
-  const peer = await start(page, "receive", ["near_getAccounts"]);
+for (const rejection of ["INVALID_TRANSACTION", "TIMEOUT_ERROR"]) {
+  test(`NEAR receipt persists the outcome of ${rejection} after reload`, async ({ page }) => {
+    const invalid = rejection === "INVALID_TRANSACTION";
+    let signedHash = "";
+    await mockNearDeposit(page, async (route, txHash) => {
+      await route.fulfill({ json: {
+        id: route.request().postDataJSON().id, jsonrpc: "2.0", error: { code: -32000, message: "Server error",
+          name: "HANDLER_ERROR", cause: { name: rejection, info: {} },
+          data: invalid ? { TxExecutionError: { InvalidTxError: { InvalidNonce: { tx_nonce: 11, ak_nonce: 12 } } } } : "Timeout",
+        },
+      } });
+      signedHash = txHash;
+    });
+    await start(page, "receive", signingMethods, { sign: signTransaction });
+    const dialog = await review(page);
+    await dialog.getByRole("button", { name: "Confirm in wallet" }).click();
+    const restart = page.getByRole("link", { name: "Start a new transfer" });
+    const explorer = page.getByRole("link", { name: "View on NearBlocks" });
+    await expect.poll(() => signedHash).not.toBe("");
+    await expect(page.getByRole("combobox", { name: "Bridge network" })).toBeEnabled();
+    if (invalid) await expect(restart).toBeVisible({ timeout: 5_000 });
+    await page.reload();
+    if (invalid) {
+      await expect(restart).toBeVisible();
+      await expect(explorer).toHaveCount(0);
+    } else {
+      await expect(explorer).toHaveAttribute("href", `https://nearblocks.io/txns/${signedHash}`);
+      await expect(restart).toHaveCount(0);
+    }
+  });
+}
+
+test("a NEAR deposit can be reviewed again after reload interrupts signing", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  let signs = 0;
+  let broadcasts = 0;
+  await mockNearDeposit(page, async route => {
+    broadcasts++;
+    await route.fulfill({ json: { id: route.request().postDataJSON().id, jsonrpc: "2.0", result: { final_execution_status: "INCLUDED" } } });
+  });
+  await page.route("**/api/near/deposit/submit", route => route.fulfill({ json: {} }));
+  await start(page, "receive", signingMethods, { sign: async tx => {
+    if (++signs === 1) await release.promise;
+    return signTransaction(tx);
+  } });
+  try {
+    const dialog = await review(page);
+    await dialog.getByRole("button", { name: "Confirm in wallet" }).click();
+    await expect.poll(() => signs).toBe(1);
+    await page.reload();
+    await expect(page.getByText("Needs signature", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect(broadcasts).toBe(0);
+    release.resolve();
+    const receiptUrl = page.url();
+    await page.getByRole("link", { name: "New transfer", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Bread wallet menu" })).toHaveAttribute("data-connected", "true");
+    await expect(page.getByRole("button", { name: "NEAR wallet menu" })).toHaveAttribute("data-connected", "true");
+    const retry = await review(page);
+    await retry.getByRole("button", { name: "Confirm in wallet" }).click();
+    await expect(page).toHaveURL(receiptUrl);
+    await expect.poll(() => broadcasts).toBe(1);
+    expect(signs).toBe(2);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("a chain-scoped NEAR wallet with account access alone blocks deposits and can review a payout", async ({ page }) => {
+  const peer = await start(page, "receive", ["near_getAccounts"], { namespace: "near:mainnet" });
   await expect(page.getByRole("region", { name: "Miden bridge", exact: true }).getByRole("alert")).toContainText("transaction signing");
   await expect(page.getByRole("button", { name: "Review transfer" })).toHaveCount(0);
   await page.route("**/api/near/quote", route => route.fulfill({ json: fixtures.send.preview }));
@@ -124,6 +208,8 @@ test("a NEAR wallet with account access alone blocks deposits and can review a p
   await expect(dialog.getByRole("button", { name: "Confirm in wallet" })).toBeEnabled();
   await peer.changeAccount("changed.near");
   await expect(dialog.getByRole("button", { name: "Confirm in wallet" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "NEAR wallet menu" })).toContainText("changed.near");
 });
 
 test("Bread funds the signed Miden deposit and the receipt links the NEAR payout", async ({ page }) => {

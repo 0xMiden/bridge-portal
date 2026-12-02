@@ -7,6 +7,7 @@ import { isUserRejection } from "../../../wallets/errors";
 import { prepareBitcoinDeposit } from "./bitcoin-deposit";
 import { normalizeMidenAccountHex } from "../../miden-address";
 import { getMidenBlockInfo } from "../../miden-rpc";
+import { NearBroadcastRejected } from "../../near/rpc";
 import { nearInput, nearPair, nearQuoteExpiry, validateNearDeposit, validateNearTxHash, verifyNearQuote } from "./quote";
 import { nearPost, notifyNearDeposit } from "./client";
 import type { NearInput, NearOperation, NearQuoteResponse } from "./schema";
@@ -29,8 +30,7 @@ async function checkBalance(context: SubmissionContext, units: bigint) {
   return { blockNumber, networkFee: `${formatUnits(fee, 6)} USDCx` };
 }
 
-/** Save the reviewed transfer and durably claim the attempt before opening the wallet. */
-async function claimDeposit(context: SubmissionContext, id: string, quote: NearQuoteResponse, networkFee: string, midenNoteId?: string) {
+async function saveDepositReceipt(context: SubmissionContext, id: string, quote: NearQuoteResponse, networkFee: string, midenNoteId?: string) {
   const { input, route } = context;
   const operation: NearOperation = { quote, networkFee, submission: "prepared", status: "PENDING_DEPOSIT", notification: "pending" };
   await context.persist({
@@ -39,7 +39,8 @@ async function claimDeposit(context: SubmissionContext, id: string, quote: NearQ
     evmAddress: input.externalWallet.family === "evm" ? input.externalAddress : undefined,
     midenAccountHex: route.mode === "receive" ? normalizeMidenAccountHex(input.midenAccount) : undefined,
   });
-  await context.persist({ near: { ...operation, submission: "attempted" } });
+  // Sign-only NEAR wallets leave broadcasting to the app, which claims the attempt with the verified hash.
+  if (route.source.kind !== "nep141") await context.persist({ near: { ...operation, submission: "attempted" } });
   return operation;
 }
 
@@ -111,7 +112,7 @@ async function submitExternalDeposit(context: SubmissionContext, binding: NearIn
   await deposit.assertWallet();
   assertBreadAccount(context);
   verifyNearQuote(quote, binding, false);
-  const operation = await claimDeposit(context, id, quote, deposit.networkFee);
+  const operation = await saveDepositReceipt(context, id, quote, deposit.networkFee);
   context.phase(deposit.prompt);
   const payment = await requestFunding<string | { hash: string; broadcast: () => Promise<unknown> }>(context, operation, deposit.prepareSend);
   const hash = typeof payment === "string" ? payment : payment.hash;
@@ -125,8 +126,12 @@ async function submitExternalDeposit(context: SubmissionContext, binding: NearIn
       await context.persist({ near: { ...operation, submission: "not_sent" } });
       throw error;
     }
-    // A lost RPC response can follow a successful broadcast. The saved hash lets tracking resume.
-    await payment.broadcast();
+    try { await payment.broadcast(); }
+    catch (error) {
+      // A lost or ambiguous response can follow inclusion. Keep tracking by hash in that case.
+      if (error instanceof NearBroadcastRejected) await context.persist({ near: { ...operation, submission: "not_sent" } });
+      throw error;
+    }
   }
   const accepted = fundedOperation(operation, "accepted");
   await context.persist({ sourceTxHash, near: accepted });
@@ -151,7 +156,7 @@ async function submitMidenDeposit(context: SubmissionContext, binding: NearInput
   assertBreadAccount(context);
   verifyNearQuote(quote, binding, false);
   if (!input.midenWallet.requestTransaction || !input.midenWallet.waitForTransaction) throw new Error("Reconnect Bread before transferring.");
-  const operation = await claimDeposit(context, id, quote, networkFee, deposit.noteId);
+  const operation = await saveDepositReceipt(context, id, quote, networkFee, deposit.noteId);
   context.phase("Confirm the public deposit in Bread…");
   const requestId = await requestFunding(context, operation, async () => {
     await assertRecipientAccount(input);
@@ -168,7 +173,7 @@ async function submitMidenDeposit(context: SubmissionContext, binding: NearInput
   await notifyDeposit(context, funded, deposit.noteId);
 }
 
-/** Once a wallet attempt is durably claimed, only tracking may resume it. */
+/** Once a funding attempt is durably claimed, only tracking may resume it. */
 export async function submitNearTransfer(context: SubmissionContext) {
   const { input, route } = context;
   if (route.provider !== "near") throw new Error("Invalid NEAR transfer route.");
