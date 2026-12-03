@@ -105,6 +105,12 @@ export async function submitBridgeTransfer(
         }
         return known;
       },
+      findActivities: async () => {
+        if (!effects.activities.sync || !effects.activities.getSnapshot || !await effects.activities.sync()) {
+          throw new Error("Storage is unavailable. Existing NEAR receipts could not be checked.");
+        }
+        return effects.activities.getSnapshot().receipts.map(receipt => receipt.activity);
+      },
       persist: async patch => {
         if (!effects.activities.get || !effects.activities.sync) throw new Error("Receipt storage is unavailable. Do not submit this transfer.");
         const firstSave = !recorded;

@@ -34,7 +34,7 @@ export interface SubmissionEffects {
   onError: (message: string) => void;
   onSubmittingChange: (submitting: boolean) => void;
   onPhaseChange: (phase: string) => void;
-  activities: Pick<ActivityStore, "record" | "patch"> & Partial<Pick<ActivityStore, "get" | "sync">>;
+  activities: Pick<ActivityStore, "record" | "patch"> & Partial<Pick<ActivityStore, "get" | "sync" | "getSnapshot">>;
   navigate: (path: string) => void;
 }
 
@@ -47,5 +47,7 @@ export type SubmissionContext = {
   /** Require durable storage before asking a wallet to fund a NEAR quote. */
   persist: (patch: Partial<Activity>) => Promise<Activity>;
   findActivity: (id: string) => Promise<Activity | undefined>;
+  /** Refresh durable receipts before an account-wide source funding check. */
+  findActivities: () => Promise<readonly Activity[]>;
   update: (patch: Partial<Activity>) => void;
 };

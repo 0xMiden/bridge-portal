@@ -7,7 +7,7 @@ import { isUserRejection } from "../../../wallets/errors";
 import { prepareBitcoinDeposit } from "./bitcoin-deposit";
 import { normalizeMidenAccountHex } from "../../miden-address";
 import { getMidenBlockInfo } from "../../miden-rpc";
-import { NearBroadcastRejected } from "../../near/rpc";
+import { NearBroadcastRejected, nearDepositOutcome } from "../../near/rpc";
 import { nearInput, nearPair, nearQuoteExpiry, validateNearDeposit, validateNearTxHash, verifyNearQuote } from "./quote";
 import { nearPost, notifyNearDeposit } from "./client";
 import type { NearInput, NearOperation, NearQuoteResponse } from "./schema";
@@ -173,6 +173,25 @@ async function submitMidenDeposit(context: SubmissionContext, binding: NearInput
   await notifyDeposit(context, funded, deposit.noteId);
 }
 
+async function assertNoPendingNearAccountTransfer(context: SubmissionContext, account: string, id: string) {
+  const activities = await context.findActivities();
+  for (const activity of activities) {
+    const source = activity.routeSnapshot?.source;
+    const operation = activity.near;
+    if (activity.id === id || activity.provider !== "near" || activity.mode !== "receive" || source?.kind !== "nep141" ||
+        operation?.quote.quoteRequest.refundTo !== account ||
+        !["attempted", "accepted", "confirmed"].includes(operation.submission)) continue;
+    const hash = activity.sourceTxHash;
+    if (hash && operation.sourceOutcome?.hash === hash) continue;
+    if (hash) {
+      try {
+        if (await nearDepositOutcome(hash, account, source.contractId, new AbortController().signal)) continue;
+      } catch { /* An unknown hash or unavailable RPC cannot prove the prior payment was not sent. */ }
+    }
+    throw new Error("A NEAR transfer from this account is still pending. Check its receipt before starting another.");
+  }
+}
+
 /** Once a funding attempt is durably claimed, only tracking may resume it. */
 export async function submitNearTransfer(context: SubmissionContext) {
   const { input, route } = context;
@@ -190,9 +209,11 @@ export async function submitNearTransfer(context: SubmissionContext) {
       return;
     }
     if (route.mode === "send") return submitMidenDeposit(context, binding, quote, id);
-    // Different quotes in two tabs can spend from the same NEAR access key. Read the next nonce after the first broadcast.
-    if (route.source.kind === "nep141") return navigator.locks.request(`near:mainnet:${binding.externalAddress}`,
-      () => submitExternalDeposit(context, binding, quote, id));
+    // Keep an uncertain account payment reserved across quotes and tabs until its saved hash resolves.
+    if (route.source.kind === "nep141") return navigator.locks.request(`near:mainnet:${binding.externalAddress}`, async () => {
+      await assertNoPendingNearAccountTransfer(context, binding.externalAddress, id);
+      return submitExternalDeposit(context, binding, quote, id);
+    });
     return submitExternalDeposit(context, binding, quote, id);
   });
 }
