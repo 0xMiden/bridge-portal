@@ -59,12 +59,14 @@ export const nearMonitor: ActivityMonitor = {
       const retryAt = operation.notificationRetryAt;
       const sourceHash = source.patch.sourceTxHash ?? activity.sourceTxHash;
       const depositHash = activity.mode === "send" ? activity.midenNoteId : sourceHash;
+      const sourceOutcome = source.patch.near?.sourceOutcome ?? operation.sourceOutcome;
+      const sourceReady = activity.routeSnapshot?.source.kind !== "nep141" || operation.submission !== "attempted" ||
+        (sourceOutcome?.status === "confirmed" && sourceOutcome.hash === sourceHash);
       // The note ID is saved before the wallet prompt. Wait for the source transaction before notifying.
       const notification = status.status === "PENDING_DEPOSIT" && operation.status === "PENDING_DEPOSIT" && sourceHash && depositHash &&
-        operation.notification === "pending" && retryAt !== null && (retryAt ?? 0) <= Date.now()
+        sourceReady && operation.notification === "pending" && retryAt !== null && (retryAt ?? 0) <= Date.now()
         ? await notifyNearDeposit({ ...body, txHash: depositHash }, null, signal) : undefined;
       const destinationTxHash = status.status === "SUCCESS" ? status.swapDetails.destinationChainTxHashes[0]?.hash : undefined;
-      const sourceOutcome = source.patch.near?.sourceOutcome ?? operation.sourceOutcome;
       return { warning: source.warning, patch: {
         ...source.patch,
         failureLeg: activity.routeSnapshot?.source.kind === "nep141" && status.status === "FAILED" &&
