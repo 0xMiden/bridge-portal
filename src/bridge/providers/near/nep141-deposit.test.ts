@@ -19,7 +19,9 @@ const contract = fixtures.receive.prepared.quoteRequest.originAsset.slice("nep14
 const storageCost = "1250000000000000000000";
 afterEach(() => vi.unstubAllGlobals());
 
-function deposit(response: "intended" | "different transaction" | "different key", registered = true) {
+function deposit(response: "intended" | "different transaction" | "different key" | "oversized response" |
+  "oversized typed" | "oversized base64" | "oversized array" | "oversized buffer" |
+  "base64" | "array" | "buffer" | "numeric", registered = true) {
   const key = KeyPair.fromRandom("ed25519");
   const signed: Transaction[] = [];
   const broadcasts: SignedTransaction[] = [];
@@ -30,12 +32,29 @@ function deposit(response: "intended" | "different transaction" | "different key
     const { transactions } = params as { transactions: { type: "Buffer"; data: number[] }[] };
     expect(transactions).toHaveLength(1);
     expect(transactions[0].type).toBe("Buffer");
+    if (response === "oversized response") {
+      const oversized = Object.fromEntries(Array.from({ length: 16_385 }, (_, i) => [String(i), 0]));
+      Object.defineProperty(oversized, "0", { enumerable: true, get: () => { throw new Error("read oversized wallet data"); } });
+      return [oversized];
+    }
+    if (response.startsWith("oversized ")) {
+      const oversized = new Uint8Array(16_385);
+      if (response === "oversized typed") return [oversized];
+      if (response === "oversized base64") return [Buffer.from(oversized).toString("base64")];
+      if (response === "oversized array") return [Array.from(oversized)];
+      if (response === "oversized buffer") return [{ type: "Buffer", data: Array.from(oversized) }];
+    }
     const tx = Transaction.decode(Uint8Array.from(transactions[0].data));
     signed.push(tx);
     if (response === "different transaction") tx.receiverId = "other-token.near";
     const signer = response === "different key" ? KeyPair.fromRandom("ed25519") : key;
     const signature = new Signature({ keyType: key.getPublicKey().keyType, data: signer.sign(sha256(tx.encode())).signature });
-    return [new SignedTransaction({ transaction: tx, signature }).encode()];
+    const encoded = new SignedTransaction({ transaction: tx, signature }).encode();
+    if (response === "base64") return [Buffer.from(encoded).toString("base64")];
+    if (response === "array") return [Array.from(encoded)];
+    if (response === "buffer") return [{ type: "Buffer", data: Array.from(encoded) }];
+    if (response === "numeric") return [Object.fromEntries(Array.from(encoded, (value, i) => [String(i), value]))];
+    return [encoded];
   });
   const namespaces: NonNullable<NearWalletProvider["session"]>["namespaces"] = {
     near: { accounts: [`near:mainnet:${sender}`], methods: ["near_getAccounts", "near_signTransactions"] },
@@ -118,6 +137,24 @@ it("funds a registered recipient with one transfer through a batch-only wallet",
   expect(tx.actions.map(action => action.functionCall?.methodName)).toEqual(["ft_transfer"]);
   expect(verified.hash).toBe(base58.encode(sha256(tx.encode())));
 });
+
+it.each(["base64", "array", "buffer", "numeric"] as const)(
+  "verifies a signed transaction returned as %s bytes", async response => {
+    const { payment, signed } = deposit(response);
+    const sign = await payment.prepareSend();
+    const verified = await sign();
+    expect(verified.hash).toBe(base58.encode(sha256(signed[0].encode())));
+  },
+);
+
+it.each(["oversized typed", "oversized base64", "oversized array", "oversized buffer", "oversized response"] as const)(
+  "rejects %s wallet bytes before transaction decoding", async response => {
+    const { payment, broadcasts } = deposit(response);
+    const sign = await payment.prepareSend();
+    await expect(sign()).rejects.toThrow("Invalid NEAR wallet response");
+    expect(broadcasts).toHaveLength(0);
+  },
+);
 
 it("only records a final failure of the saved NEAR deposit while 1Click is unavailable", async () => {
   const activity = createActivity(route, "20", { sourceTxHash: hash,

@@ -14,15 +14,32 @@ const gas = 30_000_000_000_000n;
 const byteArray = z.array(z.int().min(0).max(255)).min(1).max(16_384);
 
 function signedBytes(response: unknown): Uint8Array {
-  if (response instanceof Uint8Array) return response;
-  if (typeof response === "string" && response.length <= 24_000) return base64.decode(response);
-  if (Array.isArray(response)) return Uint8Array.from(byteArray.parse(response));
-  const buffer = z.object({ type: z.literal("Buffer"), data: byteArray }).safeParse(response);
-  if (buffer.success) return Uint8Array.from(buffer.data.data);
-  // Some WalletConnect clients JSON-serialize Uint8Array as an object with numeric keys.
-  const entries = Object.entries(z.record(z.string(), z.int().min(0).max(255)).parse(response));
-  if (!entries.length || entries.length > 16_384 || !entries.every(([key], i) => key === String(i))) throw new Error("Invalid NEAR wallet response.");
-  return Uint8Array.from(entries.map(([, value]) => value));
+  const maxSignedBytes = 16_384;
+  const checkedBytes = (bytes: Uint8Array) => {
+    if (!bytes.length || bytes.length > maxSignedBytes) throw new Error("Invalid NEAR wallet response.");
+    return bytes;
+  };
+  if (response instanceof Uint8Array) return checkedBytes(response);
+  if (typeof response === "string") {
+    if (response.length > Math.ceil(maxSignedBytes / 3) * 4) throw new Error("Invalid NEAR wallet response.");
+    return checkedBytes(base64.decode(response));
+  }
+  if (Array.isArray(response)) {
+    if (!response.length || response.length > maxSignedBytes) throw new Error("Invalid NEAR wallet response.");
+    return Uint8Array.from(byteArray.parse(response));
+  }
+  if (!response || typeof response !== "object") throw new Error("Invalid NEAR wallet response.");
+  if ("type" in response && response.type === "Buffer") {
+    const data = "data" in response ? response.data : undefined;
+    if (!Array.isArray(data) || !data.length || data.length > maxSignedBytes) throw new Error("Invalid NEAR wallet response.");
+    return Uint8Array.from(byteArray.parse(data));
+  }
+  // Some WalletConnect clients serialize Uint8Array as an object with numeric keys.
+  const keys = Object.keys(response);
+  if (!keys.length || keys.length > maxSignedBytes || !keys.every((key, i) => key === String(i))) {
+    throw new Error("Invalid NEAR wallet response.");
+  }
+  return Uint8Array.from(byteArray.parse(keys.map(key => (response as Record<string, unknown>)[key])));
 }
 
 function sameBytes(left: Uint8Array, right: Uint8Array) {
