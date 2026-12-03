@@ -2,7 +2,7 @@ import type { Provider, ProviderDirection } from "../../core/provider";
 import { isEvmAsset } from "../../core/assets";
 import { evmNetworks } from "../../../config/evm-networks";
 import type { BridgeActivity } from "../../core/models";
-import { missingNearSettlement, nearExpectedAmount } from "./operation";
+import { hasUnconfirmedNearBroadcast, missingNearSettlement, nearExpectedAmount } from "./operation";
 
 function receivedAmount(activity: BridgeActivity) {
   const { near, routeSnapshot } = activity;
@@ -83,6 +83,10 @@ const receive: ProviderDirection = {
     PENDING_DEPOSIT: { ...send.phases.PENDING_DEPOSIT, headline: "Waiting for your deposit", guidance: {
       ...guidance, body: "Check the deposit in your source wallet and retry its status here. Do not send another deposit for this quote.",
     } },
+    BROADCAST_UNCONFIRMED: { ...send.phases.PENDING_DEPOSIT, headline: "NEAR submission unconfirmed", guidance: {
+      ...guidance, title: "NEAR submission unconfirmed",
+      body: "Check the transaction on NearBlocks. If you can’t verify it, copy diagnostics and contact support before sending again.",
+    } },
     KNOWN_DEPOSIT_TX: { ...send.phases.KNOWN_DEPOSIT_TX, headline: "Deposit detected" },
     SUCCESS: { ...send.phases.SUCCESS, headline: "Delivered on Miden" },
     REFUNDED: { ...send.phases.REFUNDED, headline: "Funds refunded to your source wallet", guidance: {
@@ -91,6 +95,7 @@ const receive: ProviderDirection = {
     } },
     FAILED: { ...send.phases.FAILED, guidance: { ...guidance, body: "Check the deposit in your source wallet and share this receipt with support. Do not send another deposit for this quote." } },
   },
+  resolvePhase: activity => hasUnconfirmedNearBroadcast(activity) ? "BROADCAST_UNCONFIRMED" : send.resolvePhase(activity),
   fees: route => {
     const fees = send.fees(route);
     if (route?.source.network === "solana") return { ...fees, networkFee: "Paid in SOL" };

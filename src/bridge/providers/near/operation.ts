@@ -9,6 +9,12 @@ export function awaitsNearDeposit(status: NearStatus) {
   return status === "PENDING_DEPOSIT" || status === "KNOWN_DEPOSIT_TX";
 }
 
+export function hasUnconfirmedNearBroadcast({ near, routeSnapshot, sourceTxHash }: BridgeActivity) {
+  // A sign-only wallet gives us the transaction hash before NEAR has seen it.
+  return routeSnapshot?.source.kind === "nep141" && Boolean(sourceTxHash) &&
+    near?.submission === "attempted" && awaitsNearDeposit(near.status);
+}
+
 export function missingNearSettlement(activity: BridgeActivity) {
   return activity.near?.status === "SUCCESS" && (activity.receivedAmount === undefined || !activity.destinationTxHash);
 }

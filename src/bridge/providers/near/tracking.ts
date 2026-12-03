@@ -6,7 +6,7 @@ import { nearPost, notifyNearDeposit } from "./client";
 import { nearStatusResponseSchema } from "./schema";
 import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote, validateNearTxHash } from "./quote";
 import { observeNearEvmSource } from "./evm-source";
-import { awaitsNearDeposit, missingNearSettlement } from "./operation";
+import { awaitsNearDeposit, hasUnconfirmedNearBroadcast, missingNearSettlement } from "./operation";
 
 async function observeSource(activity: Activity, signal: AbortSignal): Promise<ActivityObservation> {
   const asset = activity.routeSnapshot?.source;
@@ -81,9 +81,11 @@ export const nearMonitor: ActivityMonitor = {
       const source = activity.mode === "receive" && awaitsNearDeposit(operation.status)
         ? await observeSource(activity, signal) : { patch: {} };
       if (source.patch.failureLeg === "source") return source;
+      const statusError = error instanceof Error ? error.message : "NEAR status is unavailable.";
+      if (hasUnconfirmedNearBroadcast(activity)) return { patch: source.patch, warning: statusError };
       return { patch: source.patch,
         warning: operation.status === "SUCCESS" ? "Delivery was confirmed. The settled amount could not be refreshed."
-          : `${error instanceof Error ? error.message : "NEAR status is unavailable."} Transfer remains pending. Retry here; do not send another deposit.` };
+          : `${statusError} Transfer remains pending. Retry here; do not send another deposit.` };
     }
   },
 };

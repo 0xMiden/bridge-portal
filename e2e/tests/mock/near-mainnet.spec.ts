@@ -133,6 +133,8 @@ for (const rejection of ["INVALID_TRANSACTION", "TIMEOUT_ERROR"]) {
   test(`NEAR receipt persists the outcome of ${rejection} after reload`, async ({ page }) => {
     const invalid = rejection === "INVALID_TRANSACTION";
     let signedHash = "";
+    let finalized = false;
+    let broadcasts = 0;
     await mockNearDeposit(page, async (route, txHash) => {
       await route.fulfill({ json: {
         id: route.request().postDataJSON().id, jsonrpc: "2.0", error: { code: -32000, message: "Server error",
@@ -141,6 +143,7 @@ for (const rejection of ["INVALID_TRANSACTION", "TIMEOUT_ERROR"]) {
         },
       } });
       signedHash = txHash;
+      broadcasts++;
     });
     await start(page, "receive", signingMethods, { sign: signTransaction });
     const dialog = await review(page);
@@ -149,15 +152,46 @@ for (const rejection of ["INVALID_TRANSACTION", "TIMEOUT_ERROR"]) {
     const explorer = page.getByRole("link", { name: "View on NearBlocks" });
     await expect.poll(() => signedHash).not.toBe("");
     await expect(page.getByRole("combobox", { name: "Bridge network" })).toBeEnabled();
-    if (invalid) await expect(restart).toBeVisible({ timeout: 5_000 });
+    if (invalid) {
+      await expect(restart).toBeVisible({ timeout: 5_000 });
+    } else {
+      const prepared = fixtures.receive.prepared;
+      await page.clock.setFixedTime(new Date(Date.parse(prepared.quoteRequest.deadline) + 1_000));
+      await page.route("**/api/near/status", route => route.fulfill({ status: 502, json: { error: "Deposit address not found" } }));
+      await page.route("https://rpc.mainnet.fastnear.com/", route => {
+        const { method, id, params } = route.request().postDataJSON();
+        if (method !== "tx") return route.fallback();
+        expect(params).toMatchObject({ tx_hash: signedHash, sender_account_id: sender });
+        return route.fulfill({ json: finalized ? { id, jsonrpc: "2.0", result: {
+          final_execution_status: "FINAL", status: { SuccessValue: "" },
+          transaction: { hash: signedHash, signer_id: sender, receiver_id: usdc },
+        } } : { id, jsonrpc: "2.0", error: { name: "HANDLER_ERROR", cause: { name: "UNKNOWN_TRANSACTION" } } } });
+      });
+    }
     await page.reload();
     if (invalid) {
       await expect(restart).toBeVisible();
       await expect(explorer).toHaveCount(0);
     } else {
+      const unconfirmed = page.getByText("NEAR submission unconfirmed", { exact: true });
+      await expect(unconfirmed).toBeVisible();
       await expect(explorer).toHaveAttribute("href", `https://nearblocks.io/txns/${signedHash}`);
       await expect(restart).toHaveCount(0);
+      await expect(page.getByText("Deposit address not found", { exact: true })).toBeVisible();
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.getByRole("button", { name: "Copy diagnostics" }).click();
+      await expect(page.getByRole("button", { name: "Diagnostics copied" })).toBeVisible();
+      expect(await page.evaluate(async () => JSON.parse(await navigator.clipboard.readText()))).toMatchObject({
+        transactions: { sourceTxHash: signedHash, near: { quote: { correlationId: fixtures.receive.prepared.correlationId } } },
+        lastMonitorError: "Deposit address not found",
+      });
+
+      finalized = true;
+      await page.getByRole("button", { name: "Refresh status" }).click();
+      await expect(unconfirmed).toHaveCount(0);
+      await expect(page.getByText("Keep this receipt", { exact: true })).toBeVisible();
     }
+    expect(broadcasts).toBe(1);
   });
 }
 
