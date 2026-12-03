@@ -48,8 +48,8 @@ File boundaries follow cohesive operations, not individual helpers:
 
 Keep single-consumer helpers private when they belong to the same operation.
 Do not add barrels or wrapper exports just to preserve obsolete file boundaries.
-Withdrawal payout tracking is manual; there is no unused network-note observer.
-Saved burn states remain readable and never establish that Circle paid out USDC.
+Withdrawal tracking uses the Miden mapping revision to order Circle attempts.
+A Circle payout status of `confirmed` or `finalized` completes the withdrawal receipt.
 
 The numerical checks support these review requirements:
 

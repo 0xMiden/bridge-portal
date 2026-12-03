@@ -19,7 +19,7 @@ export function activityDetailFor(activity: Activity) {
   const complete = presentation.status === "complete";
   const untracked = presentation.progress.kind === "manual";
   const delivered = complete && directionFor(activity).consumeNote;
-  const label = delivered ? "Delivered" : untracked ? presentation.headline : statusLabel(presentation.status);
+  const label = delivered ? "Delivered" : untracked ? presentation.headline : statusLabel(presentation.status, activity);
   const quote = quoteForActivity(receiptActivity);
   const details = directionFor(activity).activityDetails(activity);
   return {
@@ -32,11 +32,8 @@ export function activityDetailFor(activity: Activity) {
         details.fee === undefined
           ? { label: quote.fees.label, value: quote.bridgeFee }
           : providerFee(quote.fees, details.fee, activity.asset, quote.asset),
-      receivedLabel: complete
-        ? "Received"
-        : quote.fees.estimated
-          ? "Estimated received"
-          : "Expected",
+      receivedLabel: quote.fees.estimated && (!complete || !activity.receivedAmount)
+        ? "Estimated received" : complete ? "Received" : "Expected",
       tracked: !untracked,
       sourceLink: sourceExplorer(receiptActivity),
       destinationLink: destinationExplorer(receiptActivity),
@@ -48,7 +45,7 @@ export function activityDetailFor(activity: Activity) {
       pending: !complete,
       status: complete && !delivered ? undefined : { label, tone: statusTone(presentation.status, activity) },
     },
-    announcement: untracked || delivered ? presentation.headline : `${label}. ${presentation.headline}`,
+    announcement: label === presentation.headline || delivered ? presentation.headline : `${label}. ${presentation.headline}`,
     progress: presentation.progress,
     guidance: presentation.guidance,
     canCopyDiagnostics: !complete,

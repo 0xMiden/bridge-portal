@@ -35,7 +35,10 @@ export type ProviderDirection = {
   steps: readonly ActivityStep[];
   phases: Readonly<Record<string, PhaseDefinition>>;
   phaseFields: readonly (keyof BridgeActivity)[];
+  /** Versioned observations may restart progress under a new provider attempt. */
+  reconcileProgress?: (current: BridgeActivity, patch: Partial<BridgeActivity>) => Partial<BridgeActivity> | undefined;
   resolvePhase: (activity: BridgeActivity) => string;
+  usePhaseHeadline?: boolean;
   consumeNote: boolean;
   tracking: "automatic" | "manual";
   pollMs: number;

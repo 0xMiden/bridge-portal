@@ -41,10 +41,13 @@ export function presentActivity(activity: BridgeActivity): ProviderActivityPrese
       status: state.status,
       failureLeg: state.failureLeg ?? activity.failureLeg,
     },
-    direction.steps.map((step) => ({ ...step, detail: step.detail.replaceAll("{asset}", asset) })),
+    direction.steps.map((step) => ({
+      ...step, detail: (step.status === state.status ? state.message ?? step.detail : step.detail).replaceAll("{asset}", asset),
+    })),
     { consumeNote: direction.consumeNote },
   );
   progress.canRefresh = progress.live;
+  progress.reference = details.reference;
   progress.deliveryWarningAt =
     progress.live && direction.deliveryWarningMs
       ? activityStartedAt(activity) + direction.deliveryWarningMs

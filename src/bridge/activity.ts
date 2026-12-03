@@ -19,15 +19,19 @@ export function normalizeActivityState<T extends BridgeActivity>(activity: T): T
 
 /** Merge observations without allowing stale polls to regress a terminal transfer. */
 export function applyActivityPatch(activity: Activity, patch: Partial<Activity>): Activity {
-  const previous = activityState(activity);
+  const direction = directionFor(activity);
   const observed = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
-  let next = normalizeActivityState({ ...activity, ...observed, updatedAt: Date.now() });
+  const merged = { ...activity, ...observed, updatedAt: Date.now() };
+  const progress = direction.reconcileProgress?.(activity, patch);
+  if (progress) return stampLegTimes(normalizeActivityState({ ...merged, ...progress }));
+  const previous = activityState(activity);
+  let next = normalizeActivityState(merged);
   const settled = previous.status === "complete" || previous.status === "failed";
   const incoming = activityState(next);
   const stale = incoming.status !== "failed" && incoming.status !== "complete" && incoming.order < previous.order;
   if (settled || stale) {
     // Preserve the current phase while accepting late identifiers and other metadata.
-    const phase = Object.fromEntries(directionFor(activity).phaseFields.map((key) => [key, activity[key]]));
+    const phase = Object.fromEntries(direction.phaseFields.map((key) => [key, activity[key]]));
     next = { ...next, ...phase, status: previous.status, eta: activity.eta };
   }
   return stampLegTimes(next);
@@ -36,6 +40,7 @@ export function applyActivityPatch(activity: Activity, patch: Partial<Activity>)
 export interface ActivityPersistence {
   read(): Activity[];
   write(activities: Activity[]): void;
+  withWriteLock?(transaction: () => void): void;
 }
 
 export type ActivityReceipt = {
@@ -85,6 +90,13 @@ export class ActivityStore {
 
   /** Restore history and replay only unsaved changes onto the latest durable rows. */
   sync = () => {
+    if (this.persistence.withWriteLock && this.snapshot.receipts.some(receipt => receipt.unsavedChanges)) {
+      return this.persistence.withWriteLock(this.syncStored);
+    }
+    this.syncStored();
+  };
+
+  private syncStored = () => {
     let receipts = this.snapshot.receipts;
     try {
       const stored = new Map(this.persistence.read().map(activity => [activity.id, { activity }]));
