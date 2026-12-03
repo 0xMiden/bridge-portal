@@ -12,7 +12,7 @@ async function observeSource(activity: Activity, signal: AbortSignal): Promise<A
   const asset = activity.routeSnapshot?.source;
   if (asset?.kind !== "nep141") return observeNearEvmSource(activity, signal);
   const operation = activity.near;
-  if (!activity.sourceTxHash || !operation || operation.submission === "confirmed") return { patch: {} };
+  if (!activity.sourceTxHash || !operation || operation.sourceOutcome?.hash === activity.sourceTxHash) return { patch: {} };
   try {
     const status = await nearDepositOutcome(activity.sourceTxHash, operation.quote.quoteRequest.refundTo, asset.contractId, signal);
     if (status === "failed") return { patch: { failureLeg: "source", near: { ...operation, status: "FAILED",

@@ -254,6 +254,39 @@ it("attributes a 1Click failure to delivery after matching final NEAR source suc
     near: { sourceOutcome: { hash, status: "confirmed" }, status: "FAILED" } });
 });
 
+it("keeps checking a saved NEAR deposit after 1Click starts processing", async () => {
+  const activity = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending" } });
+  let status: "PROCESSING" | "FAILED" = "PROCESSING";
+  let finality = "EXECUTED_OPTIMISTIC";
+  const sourceLookup = vi.fn();
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/near/status") return Response.json({
+      correlationId: quote.correlationId, quoteResponse: quote, status, updatedAt: quote.timestamp,
+      swapDetails: { originChainTxHashes: status === "PROCESSING" ? [{ hash }] : [],
+        destinationChainTxHashes: [], amountOut: null },
+    });
+    sourceLookup();
+    return Response.json({ result: { final_execution_status: finality,
+      transaction: { hash, signer_id: sender, receiver_id: contract }, status: { SuccessValue: "" } } });
+  });
+  const signal = new AbortController().signal;
+  const first = await nearMonitor.observe(activity, signal);
+  const processing = applyActivityPatch(activity, first.patch);
+  expect(processing.near).toMatchObject({ status: "PROCESSING", submission: "confirmed" });
+  expect(processing.near?.sourceOutcome).toBeUndefined();
+  expect(nearMonitor.canPoll(processing, false)).toBe(true);
+
+  status = "FAILED";
+  finality = "FINAL";
+  const second = await nearMonitor.observe(processing, signal);
+  expect(second.patch).toMatchObject({ failureLeg: "destination",
+    near: { sourceOutcome: { hash, status: "confirmed" } } });
+  const failed = applyActivityPatch(processing, second.patch);
+  expect(nearMonitor.canPoll(failed, false)).toBe(false);
+  expect(sourceLookup).toHaveBeenCalledTimes(2);
+});
+
 it("waits for matching final NEAR success before spending an attempted deposit notification", async () => {
   const activity = createActivity(route, "20", { sourceTxHash: hash,
     near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending", notificationRetryAt: 0 } });
