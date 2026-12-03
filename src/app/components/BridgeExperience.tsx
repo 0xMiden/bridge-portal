@@ -52,7 +52,7 @@ function BridgeForm({ environment }: { environment: BridgeEnvironment }) {
   }
 
   function connectMiden() {
-    const button = panelsRef.current?.querySelector<HTMLButtonElement>('[data-wallet="miden"] .wallet-pill');
+    const button = document.querySelector<HTMLButtonElement>('[data-wallet="miden"] .wallet-pill');
     button?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     button?.focus();
     button?.click();
@@ -77,7 +77,7 @@ function BridgeForm({ environment }: { environment: BridgeEnvironment }) {
   return (
     <>
       {wallets.miden.error ? <FormAlert className="topbar-error mx-auto w-full max-w-137 text-center" role="alert">{errorMessage(wallets.miden.error)}</FormAlert> : null}
-      <section className="swap-stage mx-auto mt-6 flex w-full max-w-137 flex-col items-center gap-4 pb-10 mobile:mt-4">
+      <section className="swap-stage mx-auto mt-12 flex w-full max-w-167 flex-col items-center pb-10 mobile:mt-3">
           <h1 className="sr-only">Miden Bridge</h1>
           <BridgeTabs environment={environment}>
             <SwapPanels draft={draft} wallets={wallets} transfer={transfer} panelsRef={panelsRef} onChange={editDraft} />

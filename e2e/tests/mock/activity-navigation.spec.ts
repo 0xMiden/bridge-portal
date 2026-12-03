@@ -32,7 +32,8 @@ test(`${width}px receipt navigation preserves the header and returns to the expa
   await page.getByRole("button", { name: "Show all 12 transfers" }).click();
   await expect.poll(headerBounds).toEqual(initialHeaderBounds);
   const row = page.getByRole("link", { name: /Transfer 11 / });
-  await row.scrollIntoViewIfNeeded();
+  // Centre the row so the phone tab bar fixed to the bottom of the screen never covers it.
+  await row.evaluate(element => element.scrollIntoView({ block: "center" }));
   const scrollY = await page.evaluate(() => window.scrollY);
   expect(scrollY).toBeGreaterThan(0);
   await row.click();

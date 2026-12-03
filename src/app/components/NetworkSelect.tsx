@@ -40,7 +40,7 @@ export function NetworkSelect({ disabled = false }: { disabled?: boolean }) {
       }}
     >
       <SelectedIcon className="network-symbol text-accent-foreground" size={17} aria-hidden="true" />
-      <span>{selected.label}</span>
+      <span className="mobile:sr-only">{selected.label}</span>
     </ListboxSelect>
   );
 }

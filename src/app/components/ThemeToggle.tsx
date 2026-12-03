@@ -31,13 +31,16 @@ export function ThemeToggle() {
     return () => cancelAnimationFrame(frame);
   }, [open]);
   const selected = choices.find(choice => mounted && choice.value === theme) ?? choices[2];
-  const Icon = selected.Icon;
 
   return (
       <Menu open={open} onOpenChange={changeOpen}>
         <MenuTrigger asChild>
           <IconButton ref={triggerRef} className="theme-trigger" type="button" aria-label={`Theme: ${selected.label}`}>
-            {mounted ? <Icon size={18} aria-hidden="true" /> : <span className="size-4.5" aria-hidden="true" />}
+            {/* Half-filled circle: one mark for the control, whichever theme is active. */}
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.6" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" fill="currentColor" />
+            </svg>
           </IconButton>
         </MenuTrigger>
         <MenuContent size="small" aria-label="Theme" onCloseAutoFocus={event => {

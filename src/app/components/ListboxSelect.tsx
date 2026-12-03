@@ -5,9 +5,9 @@ import { Check, ChevronDown, Search } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 
 const variants = {
-  chain: { trigger: "min-h-9 gap-1.5 rounded-full border border-border px-2.5 py-1.5 text-[13px]/normal font-medium hover:border-border-strong data-[state=open]:border-border-strong mobile:min-h-11 mobile:gap-1 mobile:px-2 mobile:text-xs", menu: "w-72" },
-  token: { trigger: "min-h-12 gap-2 rounded-full border border-border px-2.5 py-2 text-lg/normal font-semibold hover:border-border-strong data-[state=open]:border-border-strong mobile:min-h-11 mobile:py-1.5", menu: "w-80 data-[kind=token]:max-w-[calc(100vw-4rem)] data-[kind=token]:rounded-lg ring-1 ring-border" },
-  network: { trigger: "min-h-11 gap-2 rounded-md px-3 text-[13px]/normal font-semibold shadow-(--shadow-control)", menu: "w-56" },
+  chain: { trigger: "min-h-9.5 gap-2 rounded-full px-3.5 text-sm/normal font-semibold shadow-[inset_0_0_0_1.5px_var(--border)] mobile:min-h-11 mobile:gap-1.5 mobile:bg-transparent mobile:px-0 mobile:shadow-none mobile:hover:bg-transparent mobile:data-[state=open]:bg-transparent", menu: "w-72" },
+  token: { trigger: "min-h-11 gap-2 rounded-full border border-border px-3 py-1.5 text-base/normal font-bold hover:border-border-strong data-[state=open]:border-border-strong mobile:min-h-11 mobile:py-1.5", menu: "w-80 data-[kind=token]:max-w-[calc(100vw-4rem)]" },
+  network: { trigger: "min-h-9.5 gap-2 rounded-full px-3.5 text-sm/normal font-semibold shadow-[inset_0_0_0_1.5px_var(--border)] mobile:size-10 mobile:min-h-0 mobile:justify-center mobile:px-0 mobile:[&_.select-caret]:hidden", menu: "w-56" },
 };
 
 /** Shared selection, focus, and dismissal behavior for bridge asset controls. */
@@ -92,14 +92,14 @@ export function ListboxSelect({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <div className="min-w-0 max-w-full shrink-0" data-kind={kind} onKeyDown={navigateOptions}>
+      <div className={`min-w-0 max-w-full shrink-0 ${kind === "chain" ? "mobile:shrink" : ""}`} data-kind={kind} onKeyDown={navigateOptions}>
         <PopoverTrigger asChild>
           <button
             ref={triggerRef}
             type="button"
             role={kind !== "token" ? "combobox" : undefined}
             disabled={disabled}
-            className={`${kind}-select-trigger group/select inline-flex max-w-full items-center bg-surface text-foreground transition
+            className={`${kind}-select-trigger group/select inline-flex max-w-full items-center ${kind === "token" ? "bg-field" : "bg-surface"} text-foreground transition
               hover:bg-surface-muted data-[state=open]:bg-surface-muted disabled:cursor-wait disabled:opacity-60 ${variant.trigger}`}
             aria-haspopup="listbox"
             aria-expanded={open}
@@ -121,18 +121,18 @@ export function ListboxSelect({
           aria-labelledby={undefined}
           onOpenAutoFocus={focusOptions}
           align={kind === "token" ? "end" : "start"}
-          className={`select-menu ${variant.menu}`}
+          className={`select-menu rounded-[20px]! shadow-[0_12px_32px_rgba(0,0,0,0.08)]! ring-1 ring-border ${variant.menu}`}
         >
-          <div className={`flex items-baseline justify-between gap-3 font-semibold ${kind === "token" ? "px-2.5 pt-1.5 pb-3 text-[13px]/normal" : "p-2 text-sm"}`}>
+          <div className="flex items-baseline justify-between gap-3 px-2.5 pt-2 pb-1.5 text-[13px]/normal font-semibold text-muted-foreground">
             <span>{heading}</span>
             {context ? <small className="text-xs/normal font-normal text-muted-foreground">{context}</small> : null}
           </div>
           {searchable ? (
-            <label className="select-search mx-0.5 mb-2 flex items-center gap-2 rounded-md border border-border bg-surface p-2.5 text-muted-foreground focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-2">
+            <label className="select-search mx-0.5 mt-0.5 mb-2 flex h-12 items-center gap-2 rounded-full px-4 text-muted-foreground shadow-[inset_0_0_0_1.5px_var(--border)] focus-within:shadow-[inset_0_0_0_1.5px_var(--border-strong)]">
               <Search className="shrink-0" size={16} aria-hidden="true" />
               <input
                 ref={searchInputRef}
-                className="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground"
+                className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground mobile:text-base"
                 type="search"
                 aria-label="Search tokens by name or symbol"
                 aria-controls={menuId}
@@ -153,8 +153,8 @@ export function ListboxSelect({
                 aria-label={option.label}
                 aria-selected={option.value === value}
                 tabIndex={-1}
-                className={`group/option flex w-full items-center rounded-md p-2.5 text-left ${kind === "token" ? "min-h-15 gap-2.5 text-sm/normal" : "min-h-12 gap-2 text-sm"}
-                  hover:bg-surface-muted aria-selected:bg-accent-soft focus-visible:-outline-offset-2`}
+                className={`group/option flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left font-medium ${kind === "token" ? "min-h-13 text-sm/normal" : "min-h-11 text-sm"}
+                  hover:bg-surface-muted aria-selected:bg-surface-muted aria-selected:font-semibold focus-visible:bg-surface-strong focus-visible:outline-none`}
                 onClick={() => {
                   onChange(option.value);
                   setOpen(false);

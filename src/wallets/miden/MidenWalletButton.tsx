@@ -50,13 +50,15 @@ export function MidenWalletButton() {
       <MenuTrigger asChild>
       <WalletButton
         connected={wallet.connected}
+        solid={identity.state === "idle"}
+        showChevron={identity.state !== "idle"}
         type="button"
         aria-expanded={menuOpen}
         aria-haspopup="menu"
         aria-label={identity.actionLabel}
       >
         <WalletBrandIcon src={wallet.logo} size={18} />
-        <span className="wallet-pill-label truncate">{identity.state === "idle" ? "Connect wallet" : identity.pillLabel}</span>
+        <span className="wallet-pill-label truncate">{identity.state === "idle" ? <>Connect<span className="mobile:group-data-compact/hw:hidden"> Bread</span></> : wallet.connected ? <><span className="mobile:hidden">Bread · </span>{identity.pillLabel}</> : identity.pillLabel}</span>
       </WalletButton>
       </MenuTrigger>
 

@@ -37,14 +37,21 @@ test.describe("mobile bridge layout", () => {
     await bridge.waitForReady();
     for (const mode of ["Receive", "Send"] as const) {
       await bridge.setMode(mode);
-      const panels = await page.locator(".swap-box").evaluateAll((elements) => elements.map((panel) => {
+      // The Bread wallet button lives in the header; only the external-chain panel keeps a wallet control.
+      const panels = await page.locator(".swap-box").evaluateAll((elements) => elements.filter((panel) => panel.querySelector(".wallet-button")).map((panel) => {
         const rect = (element: Element) => {
           const { top, right, bottom, left } = element.getBoundingClientRect();
           return { top, right, bottom, left };
         };
         return { panel: rect(panel), wallet: rect(panel.querySelector(".wallet-button")!), chain: rect(panel.querySelector(".swap-box-head")!) };
       }));
-      expect(panels).toHaveLength(2);
+      expect(panels).toHaveLength(1);
+      const header = await page.locator(".topbar").boundingBox();
+      const bread = await page.locator('.topbar [data-wallet="miden"] .wallet-button').boundingBox();
+      const tabs = await page.locator(".bridge-tabs [role=tab]").last().boundingBox();
+      expect(bread!.x + bread!.width).toBeLessThanOrEqual(header!.x + header!.width + 0.5);
+      // On phones the Bridge / Activity tabs are a bar fixed to the bottom of the screen.
+      expect(tabs!.y).toBeGreaterThan(bread!.y + bread!.height);
       for (const { panel, wallet, chain } of panels) {
         expect(wallet.right).toBeLessThanOrEqual(panel.right);
         expect(wallet.left).toBeGreaterThanOrEqual(panel.left);

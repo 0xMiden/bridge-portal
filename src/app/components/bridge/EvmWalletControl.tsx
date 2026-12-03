@@ -60,7 +60,7 @@ export function EvmWalletControl({ wallet, onConnect, onError }: {
         aria-label={identity.actionLabel}
       >
         <WalletBrandIcon src={connected ? info?.icon : undefined} size={18} />
-        <span className="wallet-pill-label truncate">{connected ? identity.pillLabel : "Connect wallet"}</span>
+        <span className="wallet-pill-label truncate">{connected ? identity.pillLabel : <>Connect<span className="mobile:hidden"> wallet</span></>}</span>
       </WalletButton>
       </MenuTrigger>
       {connected ? (
