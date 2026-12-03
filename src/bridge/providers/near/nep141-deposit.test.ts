@@ -5,6 +5,7 @@ import { KeyPair, Signature, SignedTransaction, Transaction } from "near-api-js"
 import { findBridgeRoute } from "../../core/routes";
 import type { TransferSubmission } from "../../core/submission";
 import { createActivity } from "../../../app/lib/bridge-presentation";
+import type { NearWalletProvider } from "../../../wallets/near/wallet";
 import { prepareNep141Deposit } from "./nep141-deposit";
 import { nearMonitor } from "./tracking";
 import { nearQuoteSchema } from "./schema";
@@ -36,9 +37,11 @@ function deposit(response: "intended" | "different transaction" | "different key
     const signature = new Signature({ keyType: key.getPublicKey().keyType, data: signer.sign(sha256(tx.encode())).signature });
     return [new SignedTransaction({ transaction: tx, signature }).encode()];
   });
+  const namespaces: NonNullable<NearWalletProvider["session"]>["namespaces"] = {
+    near: { accounts: [`near:mainnet:${sender}`], methods: ["near_getAccounts", "near_signTransactions"] },
+  };
   const provider = { request, on: vi.fn(), removeListener: vi.fn(), session: {
-    topic: "test", expiry: Math.ceil(Date.now() / 1000) + 1000,
-    namespaces: { near: { accounts: [`near:mainnet:${sender}`], methods: ["near_getAccounts", "near_signTransactions"] } },
+    topic: "test", expiry: Math.ceil(Date.now() / 1000) + 1000, namespaces,
   } };
   vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
     const { method, params } = JSON.parse(String(init.body));
@@ -64,7 +67,7 @@ function deposit(response: "intended" | "different transaction" | "different key
       received: quote.quote.amountOutFormatted, validity: { kind: "time", expiresAt: Date.parse(quote.quoteRequest.deadline) } },
   };
   if (route.source.kind !== "nep141") throw new Error("Expected a NEAR token");
-  return { payment: prepareNep141Deposit(input, route.source, quote), signed, broadcasts, methods: provider.session.namespaces.near.methods };
+  return { payment: prepareNep141Deposit(input, route.source, quote), signed, broadcasts, namespaces };
 }
 
 it.each(["different transaction", "different key"] as const)("rejects a batch wallet response signing a %s before broadcast", async change => {
@@ -83,11 +86,25 @@ it("requires a new review when the token adds a registration cost", async () => 
 });
 
 it("checks the current WalletConnect grant when opening the signing prompt", async () => {
-  const { payment, signed, methods } = deposit("intended");
+  const { payment, signed, namespaces } = deposit("intended");
   const sign = await payment.prepareSend();
-  methods.splice(methods.indexOf("near_signTransactions"), 1);
+  namespaces.near.methods = ["near_getAccounts"];
   await expect(sign()).rejects.toThrow("Enable transaction signing");
   expect(signed).toHaveLength(0);
+});
+
+it("uses split WalletConnect approvals only for the reviewed NEAR account", async () => {
+  const { payment, signed, namespaces } = deposit("intended");
+  namespaces["near:mainnet"] = { accounts: [`near:mainnet:${sender}`], methods: ["near_signTransactions"] };
+  namespaces.near.methods = ["near_getAccounts"];
+
+  const sign = await payment.prepareSend();
+  await sign();
+  expect(signed).toHaveLength(1);
+
+  namespaces.near.accounts = ["near:mainnet:other.near"];
+  await expect(sign()).rejects.toThrow("Enable transaction signing");
+  expect(signed).toHaveLength(1);
 });
 
 it("funds a registered recipient with one transfer through a batch-only wallet", async () => {

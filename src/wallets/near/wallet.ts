@@ -13,8 +13,10 @@ export type NearWalletProvider = {
 export function nearPermissions(provider: NearWalletProvider | undefined, address: string) {
   const session = provider?.session;
   if (!session || session.expiry * 1000 <= Date.now() || !nearAccountId.safeParse(address).success) return;
-  return [session.namespaces[nearChainId], session.namespaces.near]
-    .find(namespace => namespace?.accounts.includes(`${nearChainId}:${address}`))?.methods;
+  const account = `${nearChainId}:${address}`;
+  const grants = [session.namespaces[nearChainId], session.namespaces.near]
+    .filter(namespace => namespace?.accounts.includes(account));
+  if (grants.length) return grants.flatMap(grant => grant.methods);
 }
 
 export function nearSigningMethod(methods: string[] | undefined) {
