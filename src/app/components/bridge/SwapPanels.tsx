@@ -58,8 +58,8 @@ export function SwapPanels({ draft, wallets, transfer, panelsRef, onChange }: {
       {wallets.error ? <FormAlert compact role="alert">{wallets.error}</FormAlert> : null}
       <div className="mode-switch grid h-14 grid-cols-2 rounded-full bg-field mobile:h-11" role="group" aria-label="Cross-chain direction" data-active={route.mode}>
         {flowModes.map(mode => (
-          <button className="rounded-full text-lg/normal font-medium text-muted-foreground transition-colors hover:text-foreground mobile:text-[15px]/normal
-            aria-pressed:bg-brand aria-pressed:font-semibold aria-pressed:text-white" key={mode} type="button" aria-pressed={mode === route.mode}
+          <button className="rounded-full text-lg/normal font-bold text-muted-foreground transition-colors hover:text-foreground mobile:text-[15px]/normal
+            aria-pressed:bg-brand aria-pressed:text-white" key={mode} type="button" aria-pressed={mode === route.mode}
             disabled={mode !== route.mode && !reverse}
             title={mode !== route.mode && !reverse ? unavailableReason : undefined}
             onClick={() => onChange({ type: "mode", mode })}>

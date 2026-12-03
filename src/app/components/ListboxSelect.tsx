@@ -6,7 +6,7 @@ import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "rea
 
 const variants = {
   chain: { trigger: "min-h-9.5 gap-2 rounded-full px-3.5 text-sm/normal font-semibold shadow-[inset_0_0_0_1.5px_var(--border)] mobile:min-h-11 mobile:gap-1.5 mobile:bg-transparent mobile:px-0 mobile:shadow-none mobile:hover:bg-transparent mobile:data-[state=open]:bg-transparent", menu: "w-72" },
-  token: { trigger: "min-h-11 gap-2 rounded-full border border-border px-3 py-1.5 text-base/normal font-medium hover:border-border-strong data-[state=open]:border-border-strong mobile:min-h-11 mobile:py-1.5", menu: "w-80 data-[kind=token]:max-w-[calc(100vw-4rem)]" },
+  token: { trigger: "min-h-11 gap-2 rounded-full border border-border px-3 py-1.5 text-base/normal font-bold hover:border-border-strong data-[state=open]:border-border-strong mobile:min-h-11 mobile:py-1.5", menu: "w-80 data-[kind=token]:max-w-[calc(100vw-4rem)]" },
   network: { trigger: "min-h-9.5 gap-2 rounded-full px-3.5 text-sm/normal font-semibold shadow-[inset_0_0_0_1.5px_var(--border)] mobile:size-10 mobile:min-h-0 mobile:justify-center mobile:px-0 mobile:[&_.select-caret]:hidden", menu: "w-56" },
 };
 

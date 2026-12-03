@@ -12,7 +12,7 @@ type ButtonStyle = { variant?: Variant };
 
 function buttonClassName(variant: Variant, className: string) {
   const height = variant === "bridge" ? "min-h-14 mobile:min-h-12" : variant === "primary" ? "min-h-12" : "min-h-11";
-  return `inline-flex items-center justify-center gap-2 font-semibold transition disabled:opacity-60 ${variant === "bridge" ? "" : "text-sm"}
+  return `inline-flex items-center justify-center gap-2 transition ${variant === "bridge" ? "font-bold disabled:bg-[#d6d6d6] disabled:text-[#5c5c5c] dark:disabled:bg-[#4a4a50] dark:disabled:text-[#c8c8cc]" : "text-sm font-semibold disabled:opacity-60"}
     ${variants[variant]} ${height} ${className}`;
 }
 

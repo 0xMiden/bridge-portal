@@ -28,7 +28,7 @@ export function ProviderOptions({ route, offers, ready, loading, onRetry, onSele
   return (
     <Card plain className="provider-card" aria-labelledby={`${groupId}-label`} aria-busy={loading}>
       <div className="mx-1.5 mb-3 flex items-center justify-between gap-3 mobile:mx-1 mobile:mb-2">
-        <h2 id={`${groupId}-label`} className="text-base font-medium text-foreground">Choose your route</h2>
+        <h2 id={`${groupId}-label`} className="text-lg font-bold text-heading">Choose your route</h2>
         <span className="flex items-center gap-2">
           {loading ? <LoaderCircle size={16} className="animate-spin text-muted-foreground" role="status" aria-label="Fetching quotes" /> : null}
           {selectedOffer || !ready ? <InfoTip label={selectedPolicy.warning} /> : null}

@@ -77,12 +77,9 @@ function BridgeForm({ environment }: { environment: BridgeEnvironment }) {
   return (
     <>
       {wallets.miden.error ? <FormAlert className="topbar-error mx-auto w-full max-w-137 text-center" role="alert">{errorMessage(wallets.miden.error)}</FormAlert> : null}
-      <section className="swap-stage mx-auto mt-7 flex w-full max-w-167 flex-col items-center pb-10 mobile:mt-3">
+      <section className="swap-stage mx-auto mt-12 flex w-full max-w-167 flex-col items-center pb-10 mobile:mt-3">
           <h1 className="sr-only">Miden Bridge</h1>
           <BridgeTabs environment={environment}>
-            <h2 className="bridge-heading mb-2 text-center text-[44px]/[1.1] font-semibold tracking-[-0.035em] text-balance text-heading mobile:sr-only">
-              {draft.route.mode === "receive" ? "Deposit to Miden" : "Withdraw from Miden"}
-            </h2>
             <SwapPanels draft={draft} wallets={wallets} transfer={transfer} panelsRef={panelsRef} onChange={editDraft} />
             <FastWithdrawalNotice key={`${draft.route.id}:${wallets.accounts.evmAddress}`} withdrawal={transfer.withdrawal}
               symbol={draft.route.source.symbol} disabled={selectionLocked} onDisable={transfer.disableWithdrawal} />
