@@ -6,7 +6,7 @@ import { nearPost, notifyNearDeposit } from "./client";
 import { nearStatusResponseSchema } from "./schema";
 import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote, validateNearTxHash } from "./quote";
 import { observeNearEvmSource } from "./evm-source";
-import { awaitsNearDeposit, hasUnconfirmedNearBroadcast, missingNearSettlement } from "./operation";
+import { awaitsNearDeposit, hasUnconfirmedNearBroadcast, missingNearSettlement, needsNearSourceOutcome } from "./operation";
 
 async function observeSource(activity: Activity, signal: AbortSignal): Promise<ActivityObservation> {
   const asset = activity.routeSnapshot?.source;
@@ -15,9 +15,11 @@ async function observeSource(activity: Activity, signal: AbortSignal): Promise<A
   if (!activity.sourceTxHash || !operation || operation.submission === "confirmed") return { patch: {} };
   try {
     const status = await nearDepositOutcome(activity.sourceTxHash, operation.quote.quoteRequest.refundTo, asset.contractId, signal);
-    if (status === "failed") return { patch: { failureLeg: "source", near: { ...operation, status: "FAILED" } },
+    if (status === "failed") return { patch: { failureLeg: "source", near: { ...operation, status: "FAILED",
+      sourceOutcome: { hash: activity.sourceTxHash, status } } },
       warning: "The token transfer failed on NEAR. Open the transaction in NearBlocks for details." };
-    if (status === "confirmed") return { patch: { near: { ...operation, submission: "confirmed" } } };
+    if (status === "confirmed") return { patch: { near: { ...operation, submission: "confirmed",
+      sourceOutcome: { hash: activity.sourceTxHash, status } } } };
   } catch { signal.throwIfAborted(); }
   return { patch: {} };
 }
@@ -26,6 +28,7 @@ export const nearMonitor: ActivityMonitor = {
   canPoll: (activity, refresh) => {
     const { near } = activity;
     if (!near || near.submission === "declined" || near.submission === "not_sent") return false;
+    if (needsNearSourceOutcome(activity)) return true;
     if (near.status === "SUCCESS") return !near.statusUpdatedAt || Boolean(refresh && missingNearSettlement(activity));
     return near.status !== "REFUNDED" && near.status !== "FAILED";
   },
@@ -48,7 +51,8 @@ export const nearMonitor: ActivityMonitor = {
       const detected = activity.mode === "receive" && singleDeposit && (!activity.sourceTxHash || funded)
         ? status.swapDetails.originChainTxHashes[0].hash : undefined;
       const sourceActivity = !activity.sourceTxHash && detected ? { ...activity, sourceTxHash: detected } : activity;
-      const source = activity.mode === "receive" && waiting && awaitsNearDeposit(operation.status)
+      const source = needsNearSourceOutcome(sourceActivity) ||
+        (activity.mode === "receive" && activity.routeSnapshot?.source.kind !== "nep141" && waiting && awaitsNearDeposit(operation.status))
         ? await observeSource(sourceActivity, signal) : { patch: {} };
       if (source.patch.failureLeg === "source") return { ...source, patch: { sourceTxHash: detected, ...source.patch } };
       // A pending receipt gets one delayed notification retry. Only status establishes delivery.
@@ -60,8 +64,11 @@ export const nearMonitor: ActivityMonitor = {
         operation.notification === "pending" && retryAt !== null && (retryAt ?? 0) <= Date.now()
         ? await notifyNearDeposit({ ...body, txHash: depositHash }, null, signal) : undefined;
       const destinationTxHash = status.status === "SUCCESS" ? status.swapDetails.destinationChainTxHashes[0]?.hash : undefined;
+      const sourceOutcome = source.patch.near?.sourceOutcome ?? operation.sourceOutcome;
       return { warning: source.warning, patch: {
         ...source.patch,
+        failureLeg: activity.routeSnapshot?.source.kind === "nep141" && status.status === "FAILED" &&
+          sourceOutcome?.status === "confirmed" && sourceOutcome.hash === sourceHash ? "destination" : source.patch.failureLeg,
         sourceTxHash: source.patch.sourceTxHash ?? detected,
         destinationTxHash,
         midenTxId: activity.mode === "receive" ? destinationTxHash : undefined,
@@ -78,7 +85,8 @@ export const nearMonitor: ActivityMonitor = {
     } catch (error) {
       signal.throwIfAborted();
       // Independent chain evidence remains available when 1Click cannot return a valid status.
-      const source = activity.mode === "receive" && awaitsNearDeposit(operation.status)
+      const source = needsNearSourceOutcome(activity) ||
+        (activity.mode === "receive" && activity.routeSnapshot?.source.kind !== "nep141" && awaitsNearDeposit(operation.status))
         ? await observeSource(activity, signal) : { patch: {} };
       if (source.patch.failureLeg === "source") return source;
       const statusError = error instanceof Error ? error.message : "NEAR status is unavailable.";

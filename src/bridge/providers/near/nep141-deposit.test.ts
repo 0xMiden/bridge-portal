@@ -3,6 +3,7 @@ import { base58 } from "@scure/base";
 import { sha256 } from "@noble/hashes/sha256";
 import { KeyPair, Signature, SignedTransaction, Transaction } from "near-api-js";
 import { findBridgeRoute } from "../../core/routes";
+import { activityState, applyActivityPatch } from "../../activity";
 import type { TransferSubmission } from "../../core/submission";
 import { createActivity } from "../../../app/lib/bridge-presentation";
 import type { NearWalletProvider } from "../../../wallets/near/wallet";
@@ -192,4 +193,63 @@ it("only records a final failure of the saved NEAR deposit while 1Click is unava
   expect((await observe()).patch.failureLeg).toBeUndefined();
   observedHash = hash;
   expect((await observe()).patch).toMatchObject({ failureLeg: "source", near: { status: "FAILED" } });
+});
+
+it("keeps checking the saved NEAR source after 1Click reports FAILED", async () => {
+  const activity = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending" } });
+  let finality = "NONE";
+  let observedHash = hash;
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/near/status") return Response.json({
+      correlationId: quote.correlationId, quoteResponse: quote, status: "FAILED", updatedAt: quote.timestamp,
+      swapDetails: { originChainTxHashes: [], destinationChainTxHashes: [], amountOut: null },
+    });
+    return Response.json({ result: { final_execution_status: finality,
+      transaction: { hash: observedHash, signer_id: sender, receiver_id: contract },
+      status: { Failure: { ActionError: {} } } } });
+  });
+  const signal = new AbortController().signal;
+  const first = await nearMonitor.observe(activity, signal);
+  const pending = applyActivityPatch(activity, first.patch);
+  expect(pending.near?.status).toBe("FAILED");
+  expect(activityState(pending).phase).toBe("BROADCAST_UNCONFIRMED");
+  expect(nearMonitor.canPoll(pending, false)).toBe(true);
+  finality = "FINAL";
+  observedHash = base58.encode(new Uint8Array(32).fill(43));
+  expect((await nearMonitor.observe(pending, signal)).patch.failureLeg).toBeUndefined();
+  observedHash = hash;
+  const resolved = await nearMonitor.observe(pending, signal);
+  expect(resolved.patch).toMatchObject({ failureLeg: "source",
+    near: { sourceOutcome: { hash, status: "failed" } } });
+  const final = applyActivityPatch(pending, resolved.patch);
+  expect(nearMonitor.canPoll(final, false)).toBe(false);
+  const stale = applyActivityPatch(final, { near: { ...final.near!, sourceOutcome: undefined } });
+  expect(stale).toMatchObject({ failureLeg: "source", near: { sourceOutcome: { hash, status: "failed" } } });
+});
+
+it("checks final NEAR source failure when 1Click is unavailable after reporting FAILED", async () => {
+  const activity = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "FAILED", notification: "pending" } });
+  vi.stubGlobal("fetch", async (url: string) => url === "/api/near/status"
+    ? Response.json({}, { status: 503 }) : Response.json({ result: {
+      final_execution_status: "FINAL", transaction: { hash, signer_id: sender, receiver_id: contract },
+      status: { Failure: { ActionError: {} } },
+    } }));
+  const observed = await nearMonitor.observe(activity, new AbortController().signal);
+  expect(observed.patch).toMatchObject({ failureLeg: "source",
+    near: { sourceOutcome: { hash, status: "failed" } } });
+});
+
+it("attributes a 1Click failure to delivery after matching final NEAR source success", async () => {
+  const activity = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending" } });
+  vi.stubGlobal("fetch", async (url: string) => url === "/api/near/status" ? Response.json({
+    correlationId: quote.correlationId, quoteResponse: quote, status: "FAILED", updatedAt: quote.timestamp,
+    swapDetails: { originChainTxHashes: [], destinationChainTxHashes: [], amountOut: null },
+  }) : Response.json({ result: { final_execution_status: "FINAL",
+    transaction: { hash, signer_id: sender, receiver_id: contract }, status: { SuccessValue: "" } } }));
+  const observed = await nearMonitor.observe(activity, new AbortController().signal);
+  expect(observed.patch).toMatchObject({ failureLeg: "destination",
+    near: { sourceOutcome: { hash, status: "confirmed" }, status: "FAILED" } });
 });

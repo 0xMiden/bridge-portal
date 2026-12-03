@@ -65,6 +65,7 @@ export const nearOperationSchema = z.object({
   notification: z.enum(["pending", "sent"]),
   // Legacy receipts have no retry time. Null closes automatic notification attempts.
   notificationRetryAt: z.number().int().nonnegative().nullable().optional(),
+  sourceOutcome: z.object({ hash: nearTransactionHash, status: z.enum(["confirmed", "failed"]) }).optional(),
   networkFee: z.string().max(100).optional(),
   statusUpdatedAt: z.iso.datetime().optional(),
   finalizedEvmTxHash: z.string().regex(/^0x[\da-f]{64}$/i).optional(),

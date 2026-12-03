@@ -136,6 +136,19 @@ it.each([
   expect(restored.sourceTxHash).toBe(sourceTxHash);
 });
 
+it("restores a final NEP-141 source failure without dropping its hash-bound evidence", () => {
+  const route = findBridgeRoute("mainnet:near-near-usdc-to-miden-usdcx")!;
+  const quote = nearQuoteSchema.parse(nearMainnetQuotes.receive.prepared);
+  const hash = "3qbR1eZRqXUWroWKKYhbDmR3FfqTHfqSU8zZSxtANzYh";
+  const receipt = createActivity(route, "20", { sourceTxHash: hash, failureLeg: "source",
+    near: { quote, submission: "attempted", status: "FAILED", notification: "pending" } });
+  Object.assign(receipt.near!, { sourceOutcome: { hash, status: "failed" } });
+  saveActivities([receipt]);
+  const [restored] = loadStoredActivities();
+  expect(restored).toMatchObject({ sourceTxHash: hash, failureLeg: "source",
+    near: { status: "FAILED", sourceOutcome: { hash, status: "failed" } } });
+});
+
 describe("route preferences", () => {
   it.each([
     "mainnet:agglayer:ethereum:0x2260fac5e5542a773aa44fbcfedf7c193bc2c599:receive",

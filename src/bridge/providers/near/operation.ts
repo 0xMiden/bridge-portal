@@ -9,10 +9,17 @@ export function awaitsNearDeposit(status: NearStatus) {
   return status === "PENDING_DEPOSIT" || status === "KNOWN_DEPOSIT_TX";
 }
 
-export function hasUnconfirmedNearBroadcast({ near, routeSnapshot, sourceTxHash }: BridgeActivity) {
-  // A sign-only wallet gives us the transaction hash before NEAR has seen it.
-  return routeSnapshot?.source.kind === "nep141" && Boolean(sourceTxHash) &&
-    near?.submission === "attempted" && awaitsNearDeposit(near.status);
+export function needsNearSourceOutcome({ mode, near, routeSnapshot, sourceTxHash }: BridgeActivity) {
+  return mode === "receive" && routeSnapshot?.source.kind === "nep141" && Boolean(sourceTxHash) &&
+    near?.submission !== "not_sent" && near?.submission !== "declined" &&
+    near?.sourceOutcome?.hash !== sourceTxHash;
+}
+
+export function hasUnconfirmedNearBroadcast(activity: BridgeActivity) {
+  const { near } = activity;
+  // A saved hash can still be unknown on NEAR when 1Click reports a terminal failure.
+  return Boolean(near && needsNearSourceOutcome(activity) &&
+    (near.submission === "attempted" || near.status === "FAILED"));
 }
 
 export function missingNearSettlement(activity: BridgeActivity) {
@@ -33,7 +40,11 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     (current.status === incoming.status && current.statusUpdatedAt &&
       (!incoming.statusUpdatedAt || Date.parse(incoming.statusUpdatedAt) < Date.parse(current.statusUpdatedAt)));
   const observation = stale ? current : incoming;
+  const sourceHash = patch.sourceTxHash ?? activity.sourceTxHash;
+  const sourceOutcome = incoming.sourceOutcome?.hash === sourceHash ? incoming.sourceOutcome
+    : current.sourceOutcome?.hash === sourceHash ? current.sourceOutcome : undefined;
   const near: NearOperation = { ...current, ...observation, quote: current.quote,
+    sourceOutcome,
     submission: submissionOrder[current.submission] > submissionOrder[incoming.submission] ? current.submission : incoming.submission,
     fundingIssue: incoming.fundingIssue ?? current.fundingIssue,
     notification: current.notification === "sent" ? "sent" : incoming.notification,
