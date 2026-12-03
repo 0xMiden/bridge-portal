@@ -9,6 +9,7 @@ import type { NearWalletProvider } from "../../../wallets/near/wallet";
 import { prepareNep141Deposit } from "./nep141-deposit";
 import { nearMonitor } from "./tracking";
 import { nearQuoteSchema } from "./schema";
+import { nearRpc } from "../../near/rpc";
 import fixtures from "../../../../test/fixtures/near-mainnet-usdc.json";
 
 const quote = nearQuoteSchema.parse(fixtures.receive.prepared);
@@ -153,6 +154,23 @@ it.each(["oversized typed", "oversized base64", "oversized array", "oversized bu
     const sign = await payment.prepareSend();
     await expect(sign()).rejects.toThrow("Invalid NEAR wallet response");
     expect(broadcasts).toHaveLength(0);
+  },
+);
+
+it.each(["INCLUDED", "EXECUTED_OPTIMISTIC", "INCLUDED_FINAL", "EXECUTED", "FINAL"] as const)(
+  "accepts the NEAR %s broadcast milestone", async milestone => {
+    const result = { final_execution_status: milestone };
+    vi.stubGlobal("fetch", async () => Response.json({ jsonrpc: "2.0", id: "bridge-portal", result }));
+    await expect(nearRpc("send_tx", { signed_tx_base64: "unused", wait_until: "INCLUDED" })).resolves.toEqual(result);
+  },
+);
+
+it.each([{}, { final_execution_status: "NONE" }, { final_execution_status: "UNKNOWN" },
+  { final_execution_status: 4 }] as const)(
+  "keeps an unconfirmed NEAR broadcast trackable for %j", async result => {
+    vi.stubGlobal("fetch", async () => Response.json({ jsonrpc: "2.0", id: "bridge-portal", result }));
+    await expect(nearRpc("send_tx", { signed_tx_base64: "unused", wait_until: "INCLUDED" }))
+      .rejects.toThrow("NEAR mainnet could not confirm the request.");
   },
 );
 

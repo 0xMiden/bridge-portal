@@ -28,6 +28,11 @@ export async function nearRpc(method: string, params: object, signal?: AbortSign
     throw new NearBroadcastRejected("NEAR rejected the transaction.");
   }
   if (payload.error || payload.result === undefined) throw new Error("NEAR mainnet could not confirm the request.");
+  if (method === "send_tx" && !z.object({
+    final_execution_status: z.enum(["INCLUDED", "EXECUTED_OPTIMISTIC", "INCLUDED_FINAL", "EXECUTED", "FINAL"]),
+  }).safeParse(payload.result).success) {
+    throw new Error("NEAR mainnet could not confirm the request.");
+  }
   return payload.result;
 }
 

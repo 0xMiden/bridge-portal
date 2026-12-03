@@ -129,29 +129,36 @@ test("a chain-scoped NEAR wallet signs exact USDC and storage terms and recovers
   expect([signs, broadcasts]).toEqual([1, 1]);
 });
 
-for (const rejection of ["INVALID_TRANSACTION", "TIMEOUT_ERROR"]) {
+for (const rejection of ["INVALID_TRANSACTION", "TIMEOUT_ERROR", "EMPTY_RESULT"] as const) {
   test(`NEAR receipt persists the outcome of ${rejection} after reload`, async ({ page }) => {
     const invalid = rejection === "INVALID_TRANSACTION";
+    const empty = rejection === "EMPTY_RESULT";
     let signedHash = "";
     let finalized = false;
     let broadcasts = 0;
+    let notifications = 0;
     await mockNearDeposit(page, async (route, txHash) => {
       await route.fulfill({ json: {
-        id: route.request().postDataJSON().id, jsonrpc: "2.0", error: { code: -32000, message: "Server error",
+        id: route.request().postDataJSON().id, jsonrpc: "2.0", ...(empty ? { result: {} } : { error: { code: -32000, message: "Server error",
           name: "HANDLER_ERROR", cause: { name: rejection, info: {} },
           data: invalid ? { TxExecutionError: { InvalidTxError: { InvalidNonce: { tx_nonce: 11, ak_nonce: 12 } } } } : "Timeout",
-        },
+        } }),
       } });
       signedHash = txHash;
       broadcasts++;
     });
     await start(page, "receive", signingMethods, { sign: signTransaction });
+    await page.route("**/api/near/deposit/submit", route => {
+      notifications++;
+      return route.fulfill({ json: {} });
+    });
     const dialog = await review(page);
     await dialog.getByRole("button", { name: "Confirm in wallet" }).click();
     const restart = page.getByRole("link", { name: "Start a new transfer" });
     const explorer = page.getByRole("link", { name: "View on NearBlocks" });
     await expect.poll(() => signedHash).not.toBe("");
     await expect(page.getByRole("combobox", { name: "Bridge network" })).toBeEnabled();
+    if (empty) expect(notifications).toBe(0);
     if (invalid) {
       await expect(restart).toBeVisible({ timeout: 5_000 });
     } else {
@@ -169,6 +176,10 @@ for (const rejection of ["INVALID_TRANSACTION", "TIMEOUT_ERROR"]) {
       });
     }
     await page.reload();
+    if (empty) {
+      const rows = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), receiptKey);
+      expect(rows[0]).toMatchObject({ sourceTxHash: signedHash, near: { submission: "attempted" } });
+    }
     if (invalid) {
       await expect(restart).toBeVisible();
       await expect(explorer).toHaveCount(0);
