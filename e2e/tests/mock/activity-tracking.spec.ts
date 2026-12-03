@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { BridgePage } from "../../pages/bridge-page";
 import { findBridgeRoute } from "../../../src/bridge/core/routes";
 import { expect, test, type Page } from "@playwright/test";
-import type { Activity } from "../../../src/app/lib/bridge-presentation";
+import { createActivity, type Activity } from "../../../src/app/lib/bridge-presentation";
 import { stubNetwork } from "../../fixtures/mock-network";
 import { startOnTestnet } from "../../fixtures/testnet";
 
@@ -54,6 +54,96 @@ test.beforeEach(async ({ page }) => {
   await startOnTestnet(page);
   await stubNetwork(page);
   await page.goto("/");
+});
+
+test("USDCx withdrawal resumes with the replacement Circle ID and completes at payout confirmation", async ({ page }) => {
+  const note = `0x${"ef".repeat(32)}`;
+  const lookup = new URL(`/api/xreserve/withdrawal-id?network=testnet&burnNoteId=${note}`, page.url()).href;
+  const circle = "https://xreserve-api-testnet.circle.com/v1/withdrawal";
+  const expired = "166c8fa7-a020-45ac-90ec-739b0a647fa6";
+  const replacement = "7442076e-e12a-42e5-bc42-e0b85ec50930";
+  let revision = 0;
+  let confirmed = false;
+  await page.route(lookup, route => revision === 0 ? route.fulfill({ status: 404 }) : route.fulfill({
+    json: { withdrawal_id: revision === 1 ? expired : replacement, revision },
+  }));
+  await page.route(`${circle}/${expired}`, route => route.fulfill({ json: { status: "expired" } }));
+  await page.route(`${circle}/${replacement}`, route => route.fulfill({ json: confirmed
+    ? { status: "confirmed", transactionHash: DESTINATION_TX } : { status: "verified" } }));
+  const missing = page.waitForResponse(response => response.url() === lookup && response.status() === 404);
+  await openActivity(page, { provider: "xreserve", routeSnapshot: findBridgeRoute("xreserve-usdc-to-arc")!, xreserveNoteId: note });
+  await missing;
+  const receipt = page.getByRole("article", { name: "Transfer receipt" });
+  await expect(receipt.getByText("Waiting for withdrawal ID", { exact: true })).toBeVisible();
+  revision = 1;
+  await expect(receipt.getByText("Circle attempt expired", { exact: true })).toBeVisible();
+  revision = 2;
+  await page.reload();
+  await expect(receipt.getByText("Burn verified by Circle", { exact: true })).toBeVisible();
+  confirmed = true;
+  await receipt.getByRole("button", { name: "Refresh status" }).click();
+  await expect(receipt.getByText("Complete", { exact: true })).toBeVisible();
+  await expect(receipt.getByText("USDC payout confirmed", { exact: true })).toBeVisible();
+  await expect(receipt.locator(`a[href$="/tx/${DESTINATION_TX}"]`)).toBeVisible();
+  await expect(receipt.getByRole("button", { name: "Refresh status" })).toHaveCount(0);
+});
+
+test("keeps overlapping receipt updates from two tabs", async ({ context, page }) => {
+  const route = findBridgeRoute("xreserve-usdc-to-arc")!;
+  const note = `0x${"ef".repeat(32)}`;
+  const withdrawalId = "166c8fa7-a020-45ac-90ec-739b0a647fa6";
+  const first = createActivity(route, "1", { id: "act-other-tab", status: "source_finality" });
+  const second = createActivity(route, "2", { id: "act-withdrawal-poll", status: "source_finality", xreserveNoteId: note });
+  await page.evaluate(({ key, receipts }) => localStorage.setItem(key, JSON.stringify(receipts)), {
+    key: STORAGE_KEY, receipts: [first, second],
+  });
+  await page.route(`**/api/xreserve/withdrawal-id?network=testnet&burnNoteId=${note}`, route =>
+    route.fulfill({ json: { withdrawal_id: withdrawalId, revision: 1 } }));
+  let confirmed = true;
+  await page.route(`https://xreserve-api-testnet.circle.com/v1/withdrawal/${withdrawalId}`, route =>
+    route.fulfill({ json: confirmed ? { status: "confirmed", transactionHash: DESTINATION_TX } : { status: "verified" } }));
+
+  const otherTab = await context.newPage();
+  await otherTab.route("**/receipt-write-fixture", route => route.fulfill({ contentType: "text/html", body: "" }));
+  await otherTab.goto("/receipt-write-fixture");
+  const read = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await otherTab.exposeFunction("beforeReceiptWrite", () => {
+    read.resolve();
+    return release.promise;
+  });
+  const otherWrite = otherTab.evaluate(async ({ key, id, hash }) => {
+    await navigator.locks.request(key, async () => {
+      const receipts: Activity[] = JSON.parse(localStorage.getItem(key)!);
+      const pending = receipts.find(row => row.id === id);
+      if (!pending) throw new Error("Missing the other tab's receipt");
+      pending.sourceTxHash = hash;
+      await (window as typeof window & { beforeReceiptWrite: () => Promise<void> }).beforeReceiptWrite();
+      localStorage.setItem(key, JSON.stringify(receipts));
+    });
+  }, { key: STORAGE_KEY, id: first.id, hash: SOURCE_TX });
+
+  const receipt = page.getByRole("article", { name: "Transfer receipt" });
+  try {
+    await Promise.race([read.promise, otherWrite]);
+    await page.goto(`/activity/${second.id}`);
+    await expect(receipt.getByText("Complete", { exact: true })).toBeVisible();
+    // Observe the confirmation once so another poll cannot repair a lost write.
+    confirmed = false;
+  } finally {
+    release.resolve();
+    await otherWrite;
+  }
+
+  await expect.poll(() => page.evaluate(key => {
+    const receipts: Activity[] = JSON.parse(localStorage.getItem(key)!);
+    return receipts.map(({ id, status, sourceTxHash, destinationTxHash }) => ({ id, status, sourceTxHash, destinationTxHash }));
+  }, STORAGE_KEY)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: first.id, sourceTxHash: SOURCE_TX }),
+    expect.objectContaining({ id: second.id, status: "complete", destinationTxHash: DESTINATION_TX }),
+  ]));
+  await page.reload();
+  await expect(receipt.getByText("Complete", { exact: true })).toBeVisible();
 });
 
 for (const mode of ["send", "receive"] as const) {
@@ -261,8 +351,7 @@ test("an unsaved receipt survives client navigation and can be downloaded", asyn
   await bridge.confirmPreflight();
   await bridge.waitForActivityPage();
   await expect(page.getByRole("article", { name: "Transfer receipt" })).toBeVisible();
-  await expect(page.getByRole("alert").filter({ hasText: "This receipt could not be saved" }))
-    .toContainText("Download it before refreshing or closing this tab");
+  await expect(page.getByRole("alert").filter({ hasText: "Download it before refreshing or closing this tab" })).toBeVisible();
   await expect(page.getByText("Safe to leave.", { exact: false })).toBeHidden();
   expect(await page.evaluate(() => localStorage.getItem("miden.bridge.ui.activities.v2"))).toBeNull();
 

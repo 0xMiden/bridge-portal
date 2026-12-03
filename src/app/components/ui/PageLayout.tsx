@@ -12,7 +12,7 @@ export const HEADER_TABS_SLOT_ID = "header-tabs";
 export const HEADER_WALLET_SLOT_ID = "header-wallet";
 
 /** `compactLogo`: on phones show only the Miden mark, for headers that carry an extra button. */
-export function PageHeader({ children, compactLogo = false }: { children: ReactNode; compactLogo?: boolean }) {
+export function PageHeader({ navigation, children, compactLogo = false }: { navigation?: ReactNode; children: ReactNode; compactLogo?: boolean }) {
   return (
     <header className="topbar relative grid min-h-18 grid-cols-[1fr_auto_1fr] items-center gap-x-4 border-b border-border mobile:min-h-14 mobile:grid-cols-[auto_minmax(0,1fr)] mobile:gap-x-3 mobile:border-b-0">
       <Link className={`flex min-w-0 items-center gap-3 justify-self-start mobile:shrink-0 ${compactLogo ? "mobile:w-5 mobile:overflow-hidden" : ""}`} href="/" aria-label="Miden bridge home">
@@ -22,7 +22,11 @@ export function PageHeader({ children, compactLogo = false }: { children: ReactN
         <Image className="hidden h-7.5 w-auto min-w-0 dark:block mobile:h-6 mobile:min-w-max"
           src="/miden-logo-lockup-dark.svg" alt="" width={96} height={30} priority />
       </Link>
-      <div id={HEADER_TABS_SLOT_ID} className="flex self-stretch justify-center empty:hidden mobile:fixed mobile:inset-x-0 mobile:bottom-0 mobile:z-10 mobile:border-t mobile:border-border mobile:bg-background mobile:pb-[env(safe-area-inset-bottom)]" />
+      {/* Centre of the header on desktop; a bar fixed to the bottom of the screen on phones. */}
+      <div className="flex justify-center gap-10 self-stretch mobile:fixed mobile:inset-x-0 mobile:bottom-0 mobile:z-10 mobile:gap-0 mobile:border-t mobile:border-border mobile:bg-background mobile:pb-[env(safe-area-inset-bottom)]">
+        <div id={HEADER_TABS_SLOT_ID} className="flex empty:hidden mobile:flex-2" />
+        {navigation}
+      </div>
       <div className="flex min-w-0 items-center gap-2 justify-self-end mobile:justify-end mobile:justify-self-stretch mobile:gap-1.5">
         {children}
       </div>
