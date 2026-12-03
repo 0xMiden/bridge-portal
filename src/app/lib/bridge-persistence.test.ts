@@ -4,6 +4,7 @@ import { createActivity } from "./bridge-presentation";
 import { activityRoute, findBridgeRoute, routesForEnvironment } from "../../bridge/core/routes";
 import { currentBridgeConfig } from "../../config/bridge-config";
 import bitcoinQuotes from "../../../test/fixtures/near-bitcoin.json";
+import solanaQuotes from "../../../test/fixtures/near-solana.json";
 import { nearQuoteSchema } from "../../bridge/providers/near/schema";
 import {
   activityPersistence, activityStorageKey, loadStoredActivities, loadStoredMode, loadStoredRoute, loadStoredRouteId,
@@ -206,6 +207,26 @@ it("tracks a funded v3 receipt across reloads while unreadable v2 history preven
   expect(storage.get(legacyStorageKey)).toBe("{broken");
   storage.set(legacyStorageKey, "[]");
   expect(await reopened.sync()).toBe(true);
+});
+
+it("retains the original Solana signature when receipt identity differs only by case", async () => {
+  const route = findBridgeRoute("mainnet:near-solana-usdc-to-miden-usdcx")!;
+  const walletSignature = `${"2".repeat(87)}A`;
+  const observedSignature = `${"2".repeat(87)}a`;
+  const near = {
+    quote: nearQuoteSchema.parse(solanaQuotes.receive.prepared),
+    submission: "accepted", status: "PENDING_DEPOSIT", notification: "sent",
+  } as const;
+  const receipt = createActivity(route, "20", { id: "solana-funding", sourceTxHash: walletSignature, near });
+  saveActivities([receipt]);
+  expect(await store.sync()).toBe(true);
+
+  store.patch(receipt.id, { sourceTxHash: observedSignature, near: { ...near, status: "PROCESSING" } });
+  const reopened = new ActivityStore(activityPersistence);
+  expect(await reopened.sync()).toBe(true);
+  expect(reopened.get(receipt.id)?.activity).toMatchObject({
+    sourceTxHash: observedSignature, sourceOriginalTxHash: walletSignature,
+  });
 });
 
 it("keeps an acknowledged funding attempt when another tab is midway through a history update", async () => {

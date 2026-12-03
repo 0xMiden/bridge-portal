@@ -1,4 +1,5 @@
 import { bitcoinTxHashSchema } from "../../bridge/bitcoin/address";
+import { solanaSignatureSchema } from "../../bridge/solana/address";
 import { transactionHashSchema } from "../../bridge/evm/evm-schema";
 import { midenNetworks } from "../../config/environment";
 import { evmNetworks } from "../../config/evm-networks";
@@ -50,6 +51,7 @@ export const modes: Record<
 };
 
 export const bitcoinExplorer = { name: "mempool.space", url: "https://mempool.space" };
+export const solanaExplorer = { name: "Solana Explorer", url: "https://explorer.solana.com" };
 
 export const explorerUrls = {
   sepolia: SEPOLIA_NETWORK.explorerUrl,
@@ -59,6 +61,7 @@ export const explorerUrls = {
 
 export const networkLabels: Record<BridgeNetwork, string> = {
   bitcoin: "Bitcoin",
+  solana: "Solana",
   polygon: "Polygon",
   robinhood: "Robinhood",
   ethereum: "Ethereum", arc: "Arc", base: "Base", arbitrum: "Arbitrum", "miden-mainnet": "Miden",
@@ -204,8 +207,9 @@ export interface ExplorerLink {
 
 function externalExplorer(asset: BridgeAsset | undefined, hash: string | undefined): ExplorerLink {
   const network = asset && asset.kind !== "miden" ? asset.network : "sepolia";
-  const explorer = network === "bitcoin" ? bitcoinExplorer : evmNetworks[network].blockExplorers.default;
-  const tx = network === "bitcoin" ? bitcoinTxHashSchema.safeParse(hash).data : fullHash(hash);
+  const explorer = network === "bitcoin" ? bitcoinExplorer : network === "solana" ? solanaExplorer : evmNetworks[network].blockExplorers.default;
+  const tx = network === "bitcoin" ? bitcoinTxHashSchema.safeParse(hash).data
+    : network === "solana" ? solanaSignatureSchema.safeParse(hash).data : fullHash(hash);
   return { label: `View on ${explorer.name}`, href: tx ? `${explorer.url}/tx/${tx}` : undefined, available: Boolean(tx) };
 }
 

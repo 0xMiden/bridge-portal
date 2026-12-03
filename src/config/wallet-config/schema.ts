@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAddress as isSolanaAddress } from "@solana/addresses";
 
 const environmentSchema = z.enum(["testnet", "mainnet"]);
 const networks = {
@@ -220,6 +221,12 @@ export const bitcoinAssetFields = {
   network: z.literal("bitcoin"), kind: z.literal(["native", "bitcoin"]).transform(() => "native" as const),
   symbol: z.literal("BTC"), decimals: z.literal(8),
 };
+export const solanaNativeFields = {
+  network: z.literal("solana"), kind: z.literal("native"), symbol: z.literal("SOL"), decimals: z.literal(9),
+};
+export const splAssetFields = {
+  network: z.literal("solana"), kind: z.literal("spl"), mint: z.string().refine(isSolanaAddress, "Invalid SPL mint"),
+};
 const nearFunding = z.object({ noteType: z.literal("public"), discovery: z.literal("recipient-tag"), memo: z.literal("none") });
 const nearRelease = z.object({
   environment: z.literal("mainnet"), evidenceDate: z.string().date(),
@@ -229,6 +236,8 @@ const nearRelease = z.object({
     source: z.object({ ...nearMetadata, network: z.literal("miden-mainnet"), kind: z.literal("miden"), faucetId: account }),
     destination: z.union([
       z.object({ ...nearMetadata, ...bitcoinAssetFields, assetId: z.literal("1cs_v1:btc:native:coin") }),
+      z.object({ ...nearMetadata, ...solanaNativeFields, assetId: z.literal("nep141:sol.omft.near") }),
+      z.object({ ...nearMetadata, ...splAssetFields }),
       z.object({ ...nearMetadata, network: z.enum(["ethereum", "base", "arbitrum", "polygon", "robinhood"]), kind: z.literal("native") }),
       z.object({ ...nearMetadata, network: z.enum(["ethereum", "base", "arbitrum", "polygon", "robinhood"]), kind: z.literal("erc20"), address }),
     ]),
@@ -238,7 +247,7 @@ const nearRelease = z.object({
 });
 export const nearConfigSchema = z.discriminatedUnion("version", [
   nearRelease.extend({ version: z.literal([1, 2]), funding: nearFunding.extend({ script: z.literal("p2id") }) }),
-  nearRelease.extend({ version: z.literal(3), funding: nearFunding.extend({
+  nearRelease.extend({ version: z.literal([3, 4]), funding: nearFunding.extend({
     script: z.literal("p2ide"), reclaimBlocks: uint32.positive(),
   }) }),
 ]).refine(config => {
@@ -282,7 +291,8 @@ export function assertNearConfig(config: z.infer<typeof bridgeConfig>) {
   config.near.routes.forEach(route => {
     const known = nearSource(config, route.source.symbol);
     if (known?.faucetId !== route.source.faucetId || known?.decimals !== route.source.decimals) throw new Error("NEAR source does not match the pinned Miden deployment");
-    if (route.destination.network !== "bitcoin" && !config.document.supportedEvmChains[route.destination.network]) throw new Error("Unsupported NEAR destination");
+    const network = route.destination.network;
+    if (network !== "bitcoin" && network !== "solana" && !config.document.supportedEvmChains[network]) throw new Error("Unsupported NEAR destination");
     const sourceId = route.destination.network === "bitcoin"
       ? `1cs_v1:miden:ft:${route.source.faucetId}`
       : `nep141:miden-${route.source.faucetId}.omft.near`;

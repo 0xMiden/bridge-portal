@@ -1,4 +1,5 @@
 import { isBitcoinAddress } from "../bitcoin/address";
+import { solanaAddressSchema } from "../solana/address";
 import { evmAddressSchema } from "../evm/evm-schema";
 import { isEvmAsset, type BridgeAsset } from "./assets";
 import { externalAsset, type BridgeRoute } from "./routes";
@@ -14,6 +15,7 @@ export function hasTransferAccounts(route: BridgeRoute, accounts: TransferAccoun
   if (!accounts.midenAccount || !accounts.externalAddress) return false;
   const asset = externalAsset(route);
   if (isEvmAsset(asset)) return evmAddressSchema.safeParse(accounts.externalAddress).success;
+  if (asset.network === "solana") return solanaAddressSchema.safeParse(accounts.externalAddress).success;
   return asset.network === "bitcoin" && isBitcoinAddress(accounts.externalAddress);
 }
 

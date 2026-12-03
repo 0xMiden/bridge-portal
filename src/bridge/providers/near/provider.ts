@@ -92,6 +92,7 @@ const receive: ProviderDirection = {
   },
   fees: route => {
     const fees = send.fees(route);
+    if (route?.source.network === "solana") return { ...fees, networkFee: "Paid in SOL" };
     if (isEvmAsset(route?.source)) return { ...fees, networkFee: `${evmNetworks[route.source.network].name} gas`,
       sepoliaGasUnits: route.source.kind === "native" ? 21_000 : 65_000 };
     return { ...fees, networkFee: "Paid in your source wallet" };
