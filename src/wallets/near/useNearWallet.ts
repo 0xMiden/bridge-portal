@@ -14,7 +14,18 @@ export function useNearWallet(requireSigning: boolean) {
   useEffect(() => {
     const events = ["session_update", "session_delete", "accountsChanged", "chainChanged"];
     events.forEach(event => provider?.on(event, refresh));
-    return () => events.forEach(event => provider?.removeListener(event, refresh));
+    // UniversalProvider can throw before forwarding a chain-scoped update. SignClient has already saved the new session.
+    let active = true;
+    const onClientUpdate = ({ topic }: { topic: string }) => {
+      if (topic !== provider?.session?.topic) return;
+      queueMicrotask(() => { if (active) refresh(); });
+    };
+    provider?.client?.events.prependListener("session_update", onClientUpdate);
+    return () => {
+      active = false;
+      events.forEach(event => provider?.removeListener(event, refresh));
+      provider?.client?.events.removeListener("session_update", onClientUpdate);
+    };
   }, [provider]);
 
   const address = account.isConnected ? account.address ?? "" : "";

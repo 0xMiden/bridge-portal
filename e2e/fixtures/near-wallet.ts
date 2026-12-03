@@ -101,6 +101,19 @@ export async function nearWalletPeer(page: Page, address: string, methods: strin
       await peer.evaluate(async uri => { await window.nearPeer.pair({ uri: uri! }); }, uri);
       await expect(page.getByRole("button", { name: "NEAR wallet menu" })).toHaveAttribute("data-connected", "true");
     },
+    async updateMethods(methods: string[]) {
+      await peer.evaluate(async ({ namespace, methods }) => {
+        const client = window.nearPeer;
+        const { topic, namespaces } = client.session.getAll()[0];
+        const update = await client.update({ topic, namespaces: { ...namespaces,
+          [namespace]: { ...namespaces[namespace], methods },
+        } });
+        await Promise.race([
+          update.acknowledged(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("NEAR wallet update was not acknowledged")), 5_000)),
+        ]);
+      }, { namespace, methods });
+    },
     async changeAccount(next: string) {
       await peer.evaluate(async ({ account, namespace }) => {
         const client = window.nearPeer;

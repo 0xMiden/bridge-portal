@@ -305,3 +305,32 @@ test("Bread funds the signed Miden deposit and the receipt links the NEAR payout
   await expect(page.getByRole("link", { name: "View on NearBlocks" })).toHaveAttribute("href", `https://nearblocks.io/txns/${hash}`);
   await expect(page.getByText("Complete", { exact: true })).toBeVisible();
 });
+
+test("chain-scoped wallet signing updates refresh approval and block a revoked method", async ({ page }) => {
+  test.setTimeout(70_000);
+  let signs = 0;
+  await mockNearDeposit(page, route => route.fulfill({ json: {
+    id: route.request().postDataJSON().id, jsonrpc: "2.0", result: { final_execution_status: "INCLUDED" },
+  } }));
+  const wallet = await start(page, "receive", ["near_getAccounts"], { namespace: "near:mainnet", sign: tx => {
+    signs++;
+    return signTransaction(tx);
+  } });
+  await page.getByRole("textbox", { name: "Amount", exact: true }).fill("20");
+  const warning = page.getByText("Connect a NEAR wallet with transaction signing enabled.", { exact: true });
+  const reviewButton = page.getByRole("button", { name: "Review transfer", exact: true });
+  await expect(warning).toBeVisible();
+  await wallet.updateMethods(signingMethods);
+  await expect(warning).toHaveCount(0, { timeout: 5_000 });
+  await expect(reviewButton).toBeEnabled();
+  await wallet.updateMethods(["near_getAccounts"]);
+  await expect(warning).toBeVisible();
+  await expect(reviewButton).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Connect NEAR wallet" })).toBeVisible();
+  await wallet.updateMethods(signingMethods);
+  await expect(warning).toHaveCount(0, { timeout: 5_000 });
+  await expect(reviewButton).toBeEnabled();
+  const dialog = await review(page);
+  await dialog.getByRole("button", { name: "Confirm in wallet" }).click();
+  await expect.poll(() => signs, { timeout: 10_000 }).toBe(1);
+});

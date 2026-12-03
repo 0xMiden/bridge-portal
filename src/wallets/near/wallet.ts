@@ -5,6 +5,10 @@ import { nearChainId } from "./network";
 type SessionNamespace = { accounts: string[]; methods: string[] };
 export type NearWalletProvider = {
   session?: { topic: string; expiry: number; namespaces: Record<string, SessionNamespace> };
+  client?: { events: {
+    prependListener(event: "session_update", handler: (update: { topic: string }) => void): void;
+    removeListener(event: "session_update", handler: (update: { topic: string }) => void): void;
+  } };
   request(request: { method: string; params: object }, chain: string): Promise<unknown>;
   on(event: string, handler: () => void): void;
   removeListener(event: string, handler: () => void): void;
