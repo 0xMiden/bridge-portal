@@ -102,7 +102,7 @@ test("Base simulation outages leave a readable error and a retryable, contained 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const card = await page.locator(".swap-card").boundingBox();
-    expect(card!.width).toBeLessThanOrEqual(Math.min(548, width));
+    expect(card!.width).toBeLessThanOrEqual(Math.min(668, width));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`base-outage-${width}.png`), fullPage: true, animations: "disabled" });
   }
@@ -127,7 +127,7 @@ test("failed quotes show a contained retry state on desktop and mobile", async (
     await page.setViewportSize({ width, height: 900 });
     const card = await page.locator(".swap-card").boundingBox();
     const error = await page.locator(".provider-card").boundingBox();
-    expect(card!.width).toBeLessThanOrEqual(Math.min(548, width));
+    expect(card!.width).toBeLessThanOrEqual(Math.min(668, width));
     expect(error!.x + error!.width).toBeLessThanOrEqual(card!.x + card!.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }

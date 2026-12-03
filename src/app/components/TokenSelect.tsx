@@ -3,7 +3,7 @@
 import { bridgeProviders } from "../../bridge/providers/registry";
 import { assetKey } from "../../bridge/core/assets";
 import { routesForEnvironment, routeEnvironment, type BridgeRoute } from "../../bridge/core/routes";
-import { networkLabels, tokenNames } from "../lib/bridge-presentation";
+import { tokenNames } from "../lib/bridge-presentation";
 import { tokenChoices } from "../lib/token-choices";
 import { TokenLogo } from "./AssetLogo";
 import { ListboxSelect } from "./ListboxSelect";
@@ -30,7 +30,6 @@ export function TokenSelect({
       label={`${active.symbol} — change token`}
       menuLabel="Token"
       heading="Select token"
-      context={networkLabels[active.network]}
       value={assetKey(active)}
       options={options.map(({ asset: token }) => {
         const name = token.name ?? tokenNames[token.symbol] ?? token.symbol;

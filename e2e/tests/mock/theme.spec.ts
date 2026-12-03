@@ -68,8 +68,8 @@ for (const theme of ["Light", "Dark"] as const) {
         [".swap-box input", ".swap-box"],
         [".balance-line", ".swap-box"],
         [".selected-provider", ".provider-option > span"],
-        [".provider-option .text-xl", ".provider-option > span"],
-        [".provider-option .text-accent-foreground", ".provider-option > span"],
+        [".provider-option .provider-amount", ".provider-option > span"],
+        [".provider-option .provider-eta", ".provider-option > span"],
         [".primary-action-dock .primary-button", ".primary-action-dock .primary-button"],
       ];
       return pairs.map(([textSelector, surfaceSelector]) => {

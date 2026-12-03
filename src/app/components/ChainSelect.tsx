@@ -24,9 +24,10 @@ export function ChainSelect({
   const menuLabel = side === "source" ? "Origin chain" : "Destination chain";
 
   if (asset.kind === "miden" || networks.length < 2) {
-    return <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground mobile:gap-1">
-      <NetworkLogo network={asset.network} />
-      <strong className="text-sm/normal font-medium mobile:text-xs">{label}</strong>
+    // A fixed chain reads as the same pill as the selector, without the arrow.
+    return <span className="inline-flex min-h-9.5 min-w-0 items-center gap-2 rounded-full bg-surface px-3.5 text-foreground shadow-[inset_0_0_0_1.5px_var(--border)] mobile:min-h-11 mobile:gap-1.5 mobile:bg-transparent mobile:px-0 mobile:shadow-none">
+      <NetworkLogo network={asset.network} variant="fixed" />
+      <strong className="text-sm/normal font-semibold">{label}</strong>
     </span>;
   }
 
@@ -40,7 +41,7 @@ export function ChainSelect({
       options={networks.map((network) => ({
         value: network,
         label: networkLabels[network],
-        content: <><NetworkLogo network={network} /><span>{networkLabels[network]}</span></>,
+        content: <><NetworkLogo network={network} variant="option" /><span>{networkLabels[network]}</span></>,
       }))}
       onChange={(network) => {
         const candidates = routes.filter((option) => option[side].network === network);
@@ -54,7 +55,7 @@ export function ChainSelect({
       }}
     >
       <NetworkLogo network={asset.network} variant="selector" />
-      <span className="chain-select-label truncate mobile:whitespace-normal mobile:text-left mobile:leading-tight" title={label}>{label}</span>
+      <span className="chain-select-label truncate mobile:whitespace-normal mobile:text-left mobile:text-[13px] mobile:leading-tight" title={label}>{label}</span>
     </ListboxSelect>
   );
 }

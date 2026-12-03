@@ -85,13 +85,16 @@ test("Activity navigation preserves the form and the reverse control swaps the w
   await expect(page.getByRole("textbox", { name: "Amount", exact: true })).toHaveValue("2");
   await page.getByRole("button", { name: "Reverse transfer direction" }).click();
   await expect(page.getByRole("button", { name: "Withdraw", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator('.swap-box[data-side="source"] .panel-wallet')).toContainText(/mtst1/);
+  // The Bread wallet lives in the header; the Miden panel has no wallet control of its own.
+  await expect(page.locator('.topbar .panel-wallet[data-wallet="miden"]')).toContainText(/mtst1/);
+  await expect(page.locator('.swap-box[data-side="source"] .panel-wallet')).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Amount", exact: true })).toHaveValue("");
   await expect(page.locator(".transfer-route-details")).toBeHidden();
   await expect(page.locator('.swap-box[data-side="destination"] .panel-wallet')).toHaveAttribute("data-wallet", "evm");
   await page.getByRole("button", { name: "Reverse transfer direction" }).click();
   await expect(page.getByRole("button", { name: "Deposit", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator('.swap-box[data-side="destination"] .panel-wallet')).toHaveAttribute("data-wallet", "miden");
+  await expect(page.locator('.swap-box[data-side="source"] .panel-wallet')).toHaveAttribute("data-wallet", "evm");
+  await expect(page.locator('.swap-box[data-side="destination"] .panel-wallet')).toHaveCount(0);
 });
 
 test("routes appear below the form only after a valid amount and successful quote", async ({ bridge, page }, info) => {

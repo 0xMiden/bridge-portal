@@ -31,6 +31,9 @@
   --color-on-accent: var(--on-accent);
   --color-on-status: var(--on-status);
   --color-field: var(--field);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-heading: var(--heading);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -46,24 +49,27 @@
 @layer base {
   :root {
     color-scheme: light;
-    --background: #f7f4ee;
-    --surface: #fffdf8;
-    --surface-elevated: #fffdf8;
-    --bg-glow: rgba(255, 85, 0, 0.06);
-    --bg-line: rgba(23, 21, 17, 0.08);
-    --surface-muted: #f2f1ef;
-    --surface-strong: #e9e7e3;
-    --foreground: #171511;
-    --muted-foreground: #706b61;
-    --border: rgba(23, 21, 17, 0.11);
-    --border-strong: rgba(23, 21, 17, 0.19);
-    --primary: #171511;
+    --background: #ffffff;
+    --surface: #ffffff;
+    --surface-elevated: #ffffff;
+    --bg-glow: transparent;
+    --bg-line: transparent;
+    --surface-muted: #f4f4f4;
+    --surface-strong: #ededed;
+    --foreground: #484848;
+    --muted-foreground: #6b6b6b;
+    --border: #e4e4e4;
+    --border-strong: #cfcfcf;
+    --primary: #484848;
     --primary-foreground: #ffffff;
-    --accent: #ff5500;
-    --accent-soft: rgba(255, 85, 0, 0.1);
-    --accent-border: rgba(255, 85, 0, 0.32);
-    --accent-ring: rgba(255, 85, 0, 0.24);
-    --accent-foreground: #a43c00;
+    --accent: #c94b07;
+    --accent-soft: #f4f4f4;
+    --accent-border: rgba(201, 75, 7, 0.32);
+    --accent-ring: rgba(201, 75, 7, 0.24);
+    --accent-foreground: #b44204;
+    --brand: #c94b07;
+    --brand-hover: #b44204;
+    --heading: #484848;
     --success: #0f9f6e;
     --success-soft: #e7f7ef;
     --success-foreground: #086546;
@@ -79,28 +85,30 @@
     --radius-sm: 10px;
     --radius-md: 14px;
     --radius-lg: 18px;
-    --field: color-mix(in srgb, var(--foreground) 4.5%, var(--surface));
-    --shadow-card: 0 18px 44px rgba(68, 54, 33, 0.08);
-    --shadow-raised: 0 4px 12px rgba(68, 54, 33, 0.08);
-    --shadow-control: inset 0 1px 0 var(--inset-highlight);
+    --field: #f9f9f9;
+    --shadow-card: 0 18px 44px rgba(0, 0, 0, 0.08);
+    --shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.08);
+    --shadow-control: inset 0 0 0 1px var(--border);
   }
   .dark {
     color-scheme: dark;
-    --background: #14110d;
-    --surface: #1b1712;
-    --surface-elevated: #221d16;
-    --bg-glow: rgba(255, 106, 42, 0.09);
-    --bg-line: rgba(246, 243, 236, 0.07);
-    --surface-muted: #241f18;
-    --surface-strong: #302a20;
-    --foreground: #f6f3ec;
-    --muted-foreground: #b0a89b;
-    --border: rgba(246, 243, 236, 0.12);
-    --border-strong: rgba(246, 243, 236, 0.21);
-    --primary: #f6f3ec;
-    --primary-foreground: #14110d;
+    --background: #0f0f10;
+    --surface: #242427;
+    --surface-elevated: #242427;
+    --bg-glow: transparent;
+    --bg-line: transparent;
+    --surface-muted: #2b2b2f;
+    --surface-strong: #333338;
+    --foreground: #f3f3f3;
+    --muted-foreground: #a0a0a6;
+    --border: #2e2e32;
+    --border-strong: #3d3d42;
+    --primary: #f3f3f3;
+    --primary-foreground: #0f0f10;
+    --field: #19191b;
+    --heading: #f3f3f3;
     --accent: #ff6a2a;
-    --accent-soft: rgba(255, 106, 42, 0.15);
+    --accent-soft: #2b2b2f;
     --accent-border: rgba(255, 106, 42, 0.42);
     --accent-ring: rgba(255, 106, 42, 0.3);
     --accent-foreground: #ff9b73;
@@ -116,7 +124,7 @@
     --inset-highlight: rgba(255, 255, 255, 0.06);
     --shadow-card: 0 18px 44px rgba(0, 0, 0, 0.24);
     --shadow-raised: 0 6px 18px rgba(0, 0, 0, 0.3);
-    --shadow-control: inset 0 1px 0 var(--inset-highlight);
+    --shadow-control: inset 0 0 0 1px var(--border);
   }
   html,
   body {
@@ -167,29 +175,8 @@
     color: var(--foreground);
   }
   [data-surface="bridge"] {
-    --surface: #fffdf8;
-    --surface-elevated: #fffdf8;
-    --field: #f5f3ed;
-    --surface-muted: #f0eee8;
-    --foreground: #22231d;
-    --muted-foreground: #69695e;
-    --border: #dddbd2;
-    --accent: #ff650a;
-    --accent-foreground: #a83b00;
-    --accent-soft: #fff0e4;
     color: var(--foreground);
     font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  }
-  .dark [data-surface="bridge"] {
-    --surface: #1b1c19;
-    --surface-elevated: #1b1c19;
-    --field: #252622;
-    --surface-muted: #252622;
-    --foreground: #f3f1e9;
-    --muted-foreground: #afafa3;
-    --border: #393a33;
-    --accent-foreground: #ff985a;
-    --accent-soft: #33271c;
   }
 }
 
