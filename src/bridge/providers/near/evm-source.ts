@@ -6,6 +6,7 @@ import { activityRoute } from "../../core/routes";
 import { evmReadTransport } from "../../evm/transport";
 import { findTransactionReceipt } from "../../evm/transaction-receipt";
 import { recoverSourceTransaction } from "../../evm/source-transaction";
+import { hasFinalizedNearEvmSource } from "./operation";
 
 async function isFinalized(client: Pick<PublicClient, "getBlock">, receipt: TransactionReceipt, signal: AbortSignal) {
   try {
@@ -21,12 +22,11 @@ async function isFinalized(client: Pick<PublicClient, "getBlock">, receipt: Tran
   }
 }
 
-/** While NEAR awaits an EVM deposit, retain replacements and definite source failures. */
+/** Track the EVM payment and its nonce until its outcome is finalized. */
 export async function observeNearEvmSource(activity: Activity, signal: AbortSignal): Promise<ActivityObservation> {
   const asset = activityRoute(activity)?.source;
   const operation = activity.near;
-  if (!isEvmAsset(asset) || !activity.sourceTxHash || !operation ||
-      operation.finalizedEvmTxHash?.toLowerCase() === activity.sourceTxHash.toLowerCase()) return { patch: {} };
+  if (!isEvmAsset(asset) || !activity.sourceTxHash || !operation || hasFinalizedNearEvmSource(activity)) return { patch: {} };
   const patch: Partial<Activity> = {};
   try {
     signal.throwIfAborted();
@@ -37,6 +37,7 @@ export async function observeNearEvmSource(activity: Activity, signal: AbortSign
     let warning: string | undefined;
     let differentPayment = false;
     let replacementTime: number | undefined;
+    let originalHash = activity.sourceOriginalTxHash;
     if (!receipt) {
       const resolved = await recoverSourceTransaction(asset.network, hash, activity.sourceTransaction, signal);
       signal.throwIfAborted();
@@ -46,11 +47,13 @@ export async function observeNearEvmSource(activity: Activity, signal: AbortSign
         differentPayment = resolved.reason === "cancelled" || resolved.reason === "replaced";
         replacementTime = resolved.timestamp;
         hash = resolved.hash;
-        // Track a repricing immediately. A different payment can disappear in a reorganization.
-        if (!differentPayment) {
-          patch.sourceOriginalTxHash = activity.sourceOriginalTxHash ?? activity.sourceTxHash;
+        originalHash ??= activity.sourceTxHash;
+        // After a provider failure, keep the saved hash until the replacement is canonical.
+        if (!differentPayment && operation.status !== "FAILED") {
+          patch.sourceOriginalTxHash = originalHash;
           patch.sourceTxHash = hash;
           patch.sourceTxAt = replacementTime;
+          patch.near = { ...operation };
         }
         receipt = await findTransactionReceipt(client, hash as Hex);
       }
@@ -63,15 +66,22 @@ export async function observeNearEvmSource(activity: Activity, signal: AbortSign
         : "The EVM transaction was mined. Waiting for the source chain to finalize its outcome.",
     };
     if (receipt && differentPayment) return {
-      patch: { ...patch, sourceTxHash: hash, sourceTxAt: replacementTime, sourceOriginalTxHash: activity.sourceOriginalTxHash ?? activity.sourceTxHash,
+      patch: { ...patch, sourceTxHash: hash, sourceTxAt: replacementTime, sourceOriginalTxHash: originalHash,
         failureLeg: "source", near: { ...operation, status: "FAILED", finalizedEvmTxHash: hash } },
       warning: "The EVM deposit was cancelled or replaced by a different transaction. No Miden delivery was confirmed.",
     };
     if (receipt?.status === "reverted") return {
-      patch: { ...patch, failureLeg: "source", near: { ...operation, status: "FAILED", finalizedEvmTxHash: hash } },
+      patch: { ...patch, sourceTxHash: hash, sourceOriginalTxHash: originalHash, sourceTxAt: replacementTime,
+        failureLeg: "source", near: { ...operation, status: "FAILED", finalizedEvmTxHash: hash } },
       warning: "The EVM deposit reverted. No Miden delivery was confirmed.",
     };
-    if (receipt?.status === "success") patch.near = { ...operation, submission: "confirmed", finalizedEvmTxHash: hash };
+    if (receipt?.status === "success") {
+      patch.sourceTxHash = hash;
+      patch.sourceOriginalTxHash = originalHash;
+      patch.sourceTxAt = replacementTime;
+      if (operation.status === "FAILED") patch.failureLeg = "destination";
+      patch.near = { ...operation, submission: "confirmed", finalizedEvmTxHash: hash };
+    }
     return { patch, warning };
   } catch {
     signal.throwIfAborted();

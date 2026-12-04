@@ -4,6 +4,7 @@ import { submitBridgeTransfer, type TransferSubmission } from "../../../app/lib/
 import { activityPersistence, loadStoredActivities, saveActivities } from "../../../app/lib/bridge-persistence";
 import { activityDetailFor } from "../../../app/lib/activity-detail-presentation";
 import { ActivityStore } from "../../activity";
+import { observeActivity } from "../../tracking";
 import { findBridgeRoute, reverseBridgeRoute } from "../../core/routes";
 import type { EvmProvider } from "../../../wallets/evm/evm-wallet";
 import { nearQuoteResult } from "./quote";
@@ -157,12 +158,19 @@ it.each(["SUCCESS", "REFUNDED"] as const)("tracks %s with Miden output precision
     amountOut: "290000", refundedAmount: status === "REFUNDED" ? "2900000000000000" : "0", refundReason: null,
   } };
   fetcher.mockImplementation(async path => String(path).endsWith("status") ? Response.json(statusPayload) : Response.json({ error: "Unavailable" }, { status: 503 }));
-  const observation = await nearMonitor.observe(activity, new AbortController().signal);
+  const signal = new AbortController().signal;
+  const observation = (await observeActivity(activity, signal))!;
   expect(observation.warning).toBeUndefined();
+  expect(rpc.receipt).not.toHaveBeenCalled();
   test.effects.activities.patch(activity.id, observation.patch);
+  fetcher.mockResolvedValueOnce(Response.json(nearStatus(test.quote, "FAILED")));
+  rpc.receipt.mockResolvedValue({ ...mined, transactionHash: nearTxHash, status: "reverted" });
+  const late = await observeActivity(activity, signal);
+  test.effects.activities.patch(activity.id, late!.patch);
   const saved = loadStoredActivities()[0];
   expect(saved.status).toBe(status === "SUCCESS" ? "complete" : "refunded");
-  expect(nearMonitor.canPoll(saved)).toBe(false);
+  expect(await observeActivity(saved, signal, true)).toBeNull();
+  expect(saved.failureLeg).toBeUndefined();
   if (status === "SUCCESS") {
     expect(saved).toMatchObject({ midenTxId: nearDestinationHash, destinationTxHash: nearDestinationHash });
     expect(activityDetailFor(saved).receipt.receivedAmount).toBe("0.0029");
@@ -199,16 +207,99 @@ it.each([
   expect(saved.destinationTxHash).toBeUndefined();
 });
 
-it("rechecks an older known-hash receipt that was saved as confirmed without chain evidence", async () => {
+it.each([["reverted", "source"], ["success", "destination"]] as const)(
+  "Recovers finalized EVM evidence after reloading a 1Click failure (%s)",
+  async (status, failureLeg) => {
+    const test = setup();
+    await submitBridgeTransfer(test.input, test.effects);
+    const [saved] = loadStoredActivities();
+    fetcher.mockResolvedValue(Response.json(nearStatus(test.quote, "FAILED")));
+    const signal = new AbortController().signal;
+    const first = await observeActivity(saved, signal);
+    expect(first).not.toBeNull();
+    test.effects.activities.patch(saved.id, first!.patch);
+
+    test.effects.activities = new ActivityStore(activityPersistence);
+    await test.effects.activities.sync();
+    const [reopened] = loadStoredActivities();
+    expect(reopened.near).toMatchObject({ status: "FAILED", submission: "accepted" });
+    expect(reopened.failureLeg).toBeUndefined();
+    rpc.receipt.mockResolvedValue({ ...mined, transactionHash: nearTxHash, status });
+    const final = await observeActivity(reopened, signal);
+    expect(final, "a saved FAILED receipt with an unresolved EVM hash should still be observed").not.toBeNull();
+    test.effects.activities.patch(saved.id, final!.patch);
+
+    const [settled] = loadStoredActivities();
+    expect(settled).toMatchObject({ failureLeg, near: { status: "FAILED", finalizedEvmTxHash: nearTxHash } });
+    expect(await observeActivity(settled, signal)).toBeNull();
+  },
+);
+
+it.each([["cancelled", "source", "accepted"], ["repriced", "destination", "confirmed"]] as const)(
+  "classifies a finalized %s EVM deposit on the first 1Click failure", async (reason, failureLeg, submission) => {
+    const test = setup();
+    await submitBridgeTransfer(test.input, test.effects);
+    const [activity] = loadStoredActivities();
+    fetcher.mockResolvedValue(Response.json(nearStatus(test.quote, "FAILED")));
+    rpc.resolve.mockResolvedValue({ hash: nearDestinationHash, reason });
+    rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+      .mockResolvedValue({ ...mined, transactionHash: nearDestinationHash, status: "success" });
+    const signal = new AbortController().signal;
+    const first = await observeActivity(activity, signal);
+    test.effects.activities.patch(activity.id, first!.patch);
+
+    const [settled] = loadStoredActivities();
+    expect(settled).toMatchObject({ sourceTxHash: nearDestinationHash, sourceOriginalTxHash: nearTxHash, failureLeg,
+      near: { status: "FAILED", submission, finalizedEvmTxHash: nearDestinationHash } });
+    expect(await observeActivity(settled, signal)).toBeNull();
+  },
+);
+
+it("merges finalized replacement evidence across tabs without regressing provider status or wallet hashes", async () => {
+  const test = setup();
+  await submitBridgeTransfer(test.input, test.effects);
+  const [prepared] = loadStoredActivities();
+  const signal = new AbortController().signal;
+  const waiting = nearStatus(test.quote);
+  fetcher.mockResolvedValueOnce(Response.json(waiting));
+  test.effects.activities.patch(prepared.id, (await observeActivity(prepared, signal))!.patch);
+  const [activity] = loadStoredActivities();
+  const peer = new ActivityStore(activityPersistence);
+  const slowPeer = new ActivityStore(activityPersistence);
+  await peer.sync();
+  await slowPeer.sync();
+  const failed = nearStatus(test.quote, "FAILED");
+  fetcher.mockResolvedValueOnce(Response.json(waiting));
+  rpc.resolve.mockResolvedValueOnce({ hash: `0x${"de".repeat(32)}`, reason: "repriced" });
+  const late = await observeActivity(activity, signal);
+  fetcher.mockResolvedValueOnce(Response.json(failed));
+  test.effects.activities.patch(activity.id, (await observeActivity(activity, signal))!.patch);
+
+  fetcher.mockResolvedValueOnce(Response.json({ ...failed, updatedAt: new Date(Date.parse(failed.updatedAt) - 1_000).toISOString() }));
+  rpc.resolve.mockResolvedValue({ hash: nearDestinationHash, reason: "repriced" });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValue({ ...mined, transactionHash: nearDestinationHash, status: "success" });
+  peer.patch(activity.id, (await observeActivity(peer.get(activity.id)!.activity, signal))!.patch);
+
+  slowPeer.patch(activity.id, late!.patch);
+  test.effects.activities.patch(activity.id, { sourceTxHash: nearTxHash,
+    near: { ...activity.near!, statusUpdatedAt: undefined, notificationRetryAt: Date.now() + 30_000 } });
+  const [settled] = loadStoredActivities();
+  expect(settled).toMatchObject({ sourceTxHash: nearDestinationHash, sourceOriginalTxHash: nearTxHash, failureLeg: "destination",
+    near: { status: "FAILED", statusUpdatedAt: failed.updatedAt, submission: "confirmed", finalizedEvmTxHash: nearDestinationHash } });
+  expect(await observeActivity(settled, signal)).toBeNull();
+});
+
+it.each(["KNOWN_DEPOSIT_TX", "FAILED"] as const)("rechecks an older %s receipt saved as confirmed without chain evidence", async status => {
   const test = setup();
   await submitBridgeTransfer(test.input, test.effects);
   const [activity] = loadStoredActivities();
-  saveActivities([{ ...activity, near: { ...activity.near!, status: "KNOWN_DEPOSIT_TX", submission: "confirmed" } }]);
+  saveActivities([{ ...activity, near: { ...activity.near!, status, submission: "confirmed" } }]);
   const [reopened] = loadStoredActivities();
-  fetcher.mockImplementation(async () => Response.json(nearStatus(test.quote, "KNOWN_DEPOSIT_TX")));
+  fetcher.mockImplementation(async () => Response.json(nearStatus(test.quote, status)));
   rpc.receipt.mockResolvedValue({ ...mined, transactionHash: nearTxHash, status: "reverted" });
-  const observation = await nearMonitor.observe(reopened, new AbortController().signal);
-  expect(observation.patch.failureLeg).toBe("source");
+  const observation = await observeActivity(reopened, new AbortController().signal);
+  expect(observation?.patch.failureLeg).toBe("source");
   expect(reopened.near?.submission).toBe("accepted");
 });
 
@@ -246,22 +337,26 @@ it("retains the broadcast nonce and finds a finalized cancellation while 1Click 
   expect(test.writes).toHaveLength(1);
 });
 
-it.each(["unfinalized", "orphaned"])("keeps tracking a reverted receipt from an %s block", async state => {
+it.each(["unfinalized", "orphaned"])("keeps tracking a failed deposit with a receipt from an %s block", async state => {
   const test = setup();
   await submitBridgeTransfer(test.input, test.effects);
   const [activity] = loadStoredActivities();
-  fetcher.mockImplementation(async () => Response.json(nearStatus(test.quote, "KNOWN_DEPOSIT_TX")));
+  fetcher.mockResolvedValueOnce(Response.json(nearStatus(test.quote, "FAILED")));
   rpc.receipt.mockResolvedValue({ ...mined, transactionHash: nearTxHash, status: "reverted" });
   if (state === "unfinalized") rpc.block.mockResolvedValue({ number: 0n, hash: nearBlockHash });
   else rpc.block.mockResolvedValueOnce({ number: 2n, hash: nearBlockHash }).mockResolvedValueOnce({ number: 1n, hash: nearDestinationHash });
   const signal = new AbortController().signal;
-  test.effects.activities.patch(activity.id, (await nearMonitor.observe(activity, signal)).patch);
+  test.effects.activities.patch(activity.id, (await observeActivity(activity, signal))!.patch);
   const [provisional] = loadStoredActivities();
-  expect(nearMonitor.canPoll(provisional)).toBe(true);
+  expect(provisional.near?.status).toBe("FAILED");
+  expect(provisional.near?.finalizedEvmTxHash).toBeUndefined();
+  expect(provisional.failureLeg).toBeUndefined();
   rpc.receipt.mockResolvedValue({ ...mined, blockHash: nearDestinationHash, transactionHash: nearTxHash, status: "success" });
   rpc.block.mockResolvedValue({ number: 1n, hash: nearDestinationHash });
-  test.effects.activities.patch(activity.id, (await nearMonitor.observe(provisional, signal)).patch);
-  expect(loadStoredActivities()[0]).toMatchObject({ near: { status: "KNOWN_DEPOSIT_TX", submission: "confirmed" } });
+  fetcher.mockResolvedValueOnce(Response.json({ error: "Unavailable" }, { status: 503 }));
+  test.effects.activities.patch(activity.id, (await observeActivity(provisional, signal))!.patch);
+  expect(loadStoredActivities()[0]).toMatchObject({ failureLeg: "destination",
+    near: { status: "FAILED", submission: "confirmed", finalizedEvmTxHash: nearTxHash } });
 });
 
 it("stops before searching for replacements when the receipt view closes during the RPC read", async () => {

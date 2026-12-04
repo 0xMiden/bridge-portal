@@ -10,7 +10,7 @@ import { type Activity } from "./bridge-presentation";
 
 import type { BridgeEnvironment } from "../../config/environment";
 import { nearMidenAddress, nearOperationSchema, nearQuoteSchema } from "../../bridge/providers/near/schema";
-import { awaitsNearDeposit, nearExpectedAmount } from "../../bridge/providers/near/operation";
+import { awaitsNearDeposit, hasFinalizedNearEvmSource, nearExpectedAmount } from "../../bridge/providers/near/operation";
 import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote } from "../../bridge/providers/near/quote";
 import { nearAccountId } from "../../bridge/near/chain";
 import { isEvmAsset, sameAsset } from "../../bridge/core/assets";
@@ -124,14 +124,23 @@ function normalizeStoredActivity(activity: Activity): Activity | undefined {
         near.notification === "pending" && near.notificationRetryAt === undefined) {
       near.submission = "prepared";
     }
-    if (isEvmAsset(routeSnapshot.source) && (typeof activity.sourceTxHash !== "string" ||
-        near.finalizedEvmTxHash?.toLowerCase() !== activity.sourceTxHash.toLowerCase())) {
-      // Older receipts could stop tracking on an unfinalized cancellation or revert.
-      if (near.status === "FAILED" && activity.failureLeg === "source") {
-        near.status = "KNOWN_DEPOSIT_TX";
-        activity = { ...activity, failureLeg: undefined, sourceTxHash: activity.sourceOriginalTxHash ?? activity.sourceTxHash };
+    if (isEvmAsset(routeSnapshot.source) && !hasFinalizedNearEvmSource({ ...activity, near })) {
+      if (near.status === "FAILED" && near.finalizedEvmTxHash && activity.failureLeg && activity.sourceOriginalTxHash) {
+        // A delayed hash-only replacement can leave the display hash behind the finalized outcome.
+        activity = { ...activity, sourceTxHash: near.finalizedEvmTxHash, txHash: shortAddress(near.finalizedEvmTxHash) };
+      } else {
+        near.finalizedEvmTxHash = undefined;
+        // Older receipts could stop tracking on an unfinalized cancellation or revert.
+        if (near.status === "FAILED" && activity.failureLeg === "source") {
+          const sourceTxHash = activity.sourceOriginalTxHash ?? activity.sourceTxHash;
+          near.status = "KNOWN_DEPOSIT_TX";
+          activity = { ...activity, failureLeg: undefined, sourceTxHash,
+            txHash: sourceTxHash ? shortAddress(sourceTxHash) : activity.txHash };
+        }
+        if ((awaitsNearDeposit(near.status) || near.status === "FAILED") && near.submission === "confirmed") {
+          near.submission = activity.sourceTxHash ? "accepted" : "attempted";
+        }
       }
-      if (awaitsNearDeposit(near.status) && near.submission === "confirmed") near.submission = activity.sourceTxHash ? "accepted" : "attempted";
     }
     activity = { ...activity, near };
     // Older receipts reused receivedAmount for the quote before settlement.
