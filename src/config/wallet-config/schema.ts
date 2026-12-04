@@ -295,7 +295,8 @@ export function assertNearConfig(config: z.infer<typeof bridgeConfig>) {
     const known = nearSource(config, route.source.symbol);
     if (known?.faucetId !== route.source.faucetId || known?.decimals !== route.source.decimals) throw new Error("NEAR source does not match the pinned Miden deployment");
     const network = route.destination.network;
-    if (network !== "bitcoin" && network !== "solana" && network !== "near" && !config.document.supportedEvmChains[network]) throw new Error("Unsupported NEAR destination");
+    const isEvmDestination = network !== "bitcoin" && network !== "solana" && network !== "near";
+    if (isEvmDestination && !config.document.supportedEvmChains[network]) throw new Error("Unsupported NEAR destination");
     const sourceId = route.destination.network === "bitcoin"
       ? `1cs_v1:miden:ft:${route.source.faucetId}`
       : `nep141:miden-${route.source.faucetId}.omft.near`;

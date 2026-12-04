@@ -21,7 +21,10 @@ function paymentInstructions(asset: Extract<BridgeAsset, { network: "solana" }>,
   ];
 }
 
-export async function prepareSolanaDeposit({ input, route, phase }: SubmissionContext, quote: NearQuoteResponse) {
+export async function prepareSolanaDeposit(
+  { input, route, phase }: Pick<SubmissionContext, "input" | "route" | "phase">,
+  quote: NearQuoteResponse,
+) {
   const wallet = input.externalWallet;
   if (wallet.family !== "solana" || !wallet.provider || !wallet.connection || route.source.network !== "solana") {
     throw new Error("Connect a Solana mainnet wallet before transferring.");
