@@ -3,11 +3,12 @@ import { base58 } from "@scure/base";
 import { sha256 } from "@noble/hashes/sha256";
 import { KeyPair, Signature, SignedTransaction, Transaction } from "near-api-js";
 import { submitBridgeTransfer, type TransferSubmission } from "../../../app/lib/bridge-submission";
-import { activityPersistence, loadStoredActivities } from "../../../app/lib/bridge-persistence";
+import { activityPersistence, loadStoredActivities, saveActivities } from "../../../app/lib/bridge-persistence";
+import { createActivity } from "../../../app/lib/bridge-presentation";
 import { ActivityStore } from "../../activity";
 import { findBridgeRoute } from "../../core/routes";
 import { nearQuoteResult } from "./quote";
-import type { NearQuoteResponse } from "./schema";
+import { nearQuoteSchema, type NearQuoteResponse } from "./schema";
 import fixtures from "../../../../test/fixtures/near-mainnet-usdc.json";
 
 vi.mock("@miden-sdk/miden-sdk", async () => (await import("../../../../test/miden-sdk")).browserMidenSdk());
@@ -19,7 +20,12 @@ vi.mock("@defuse-protocol/one-click-sdk-typescript", async importOriginal => {
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("waits for the saved NEAR hash to finalize before signing another quote from the same account", async () => {
+const regularRpc = "https://rpc.mainnet.fastnear.com";
+const archivalRpc = "https://archival-rpc.mainnet.fastnear.com";
+const referenceHeight = 200_000_000;
+const validityPeriod = 86_400;
+
+function setup() {
   const storage = new Map<string, string>();
   vi.stubGlobal("window", { localStorage: {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -52,29 +58,40 @@ it("waits for the saved NEAR hash to finalize before signing another quote from 
     topic: "test", expiry: Math.ceil(Date.now() / 1000) + 1000,
     namespaces: { near: { accounts: [`near:mainnet:${sender}`], methods: ["near_getAccounts", "near_signTransactions"] } },
   } };
-  let final = false;
-  let accessKeyNonce = 7;
-  let broadcasts = 0;
+  const chain = { finalAt: "", archiveAvailable: true, finalHeight: referenceHeight, blockHeight: referenceHeight,
+    accessKeyNonce: 7, broadcasts: 0 };
   const firstHash = () => base58.encode(sha256(signed[0].encode()));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     if (String(url).startsWith("/api/near/")) return Response.json({});
-    const { method, params } = JSON.parse(String(init.body));
+    const { id, method, params } = JSON.parse(String(init.body));
     if (method === "send_tx") {
-      broadcasts++;
-      if (broadcasts === 1) throw new Error("broadcast reply lost");
+      expect(url).toBe(regularRpc);
+      chain.broadcasts++;
+      if (chain.broadcasts === 1) throw new Error("broadcast reply lost");
       return Response.json({ result: { final_execution_status: "INCLUDED" } });
     }
     if (method === "tx") {
       expect(params).toMatchObject({ tx_hash: firstHash(), sender_account_id: sender });
-      return final
+      if (url === archivalRpc && !chain.archiveAvailable) return Response.json({}, { status: 503 });
+      return url === chain.finalAt
         ? Response.json({ result: { final_execution_status: "FINAL",
           transaction: { hash: firstHash(), signer_id: sender, receiver_id: tokenContract },
           status: { SuccessValue: "" } } })
-        : Response.json({ error: { name: "UNKNOWN_TRANSACTION" } });
+        : Response.json({ jsonrpc: "2.0", id, error: {
+          name: "HANDLER_ERROR", cause: { name: "UNKNOWN_TRANSACTION", info: { requested_transaction_hash: firstHash() } },
+        } });
     }
-    if (params.request_type === "view_access_key") return Response.json({ result: {
-      nonce: accessKeyNonce, permission: "FullAccess", block_hash: base58.encode(new Uint8Array(32).fill(42)),
-    } });
+    if (method === "EXPERIMENTAL_protocol_config") {
+      return Response.json({ result: { transaction_validity_period: validityPeriod } });
+    }
+    if (params.request_type === "view_access_key") {
+      expect(params).toMatchObject({ account_id: sender, public_key: key.getPublicKey().toString() });
+      return Response.json({ result: {
+        nonce: chain.accessKeyNonce, permission: "FullAccess",
+        block_height: params.finality === "final" ? chain.finalHeight : chain.blockHeight,
+        block_hash: base58.encode(new Uint8Array(32).fill(42)),
+      } });
+    }
     if (params.request_type === "call_function") {
       const answer = params.method_name === "ft_balance_of" ? first.quote.amountIn : { total: "1250000000000000000000" };
       return Response.json({ result: { result: Array.from(Buffer.from(JSON.stringify(answer))) } });
@@ -97,22 +114,103 @@ it("waits for the saved NEAR hash to finalize before signing another quote from 
   const effects = { openExternalWallet: vi.fn(), verifyBalanceCap: vi.fn().mockResolvedValue(undefined),
     onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(),
     activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
-  effects.activities.sync();
-  await submitBridgeTransfer(makeInput(first), effects);
-  expect(loadStoredActivities()).toMatchObject([{ sourceTxHash: firstHash(), near: { submission: "attempted" } }]);
-  effects.activities = new ActivityStore(activityPersistence);
-  effects.activities.sync();
-  await submitBridgeTransfer(makeInput(second), effects);
-  expect(signed).toHaveLength(1);
-  expect(broadcasts).toBe(1);
-  expect(loadStoredActivities()).toHaveLength(1);
-  expect(effects.onError).toHaveBeenLastCalledWith(expect.stringContaining("NEAR transfer from this account is still pending"));
+  return {
+    chain, effects, firstHash, signed,
+    submit: (quote = first) => submitBridgeTransfer(makeInput(quote), effects),
+    second,
+    reload: () => { effects.activities = new ActivityStore(activityPersistence); effects.onError.mockClear(); },
+  };
+}
 
-  final = true;
-  accessKeyNonce = 8;
-  effects.onError.mockClear();
-  await submitBridgeTransfer(makeInput(second), effects);
-  expect(effects.onError).not.toHaveBeenCalled();
-  expect(signed.map(tx => tx.nonce)).toEqual([8n, 9n]);
-  expect(broadcasts).toBe(2);
+it.each([regularRpc, archivalRpc])("saves finality from %s before allowing another deposit", async finalAt => {
+  const test = setup();
+  await test.submit();
+  const [saved] = loadStoredActivities();
+  const { quote, submission, status, notification } = saved.near!;
+  // An older portal saved the hash without the signing metadata.
+  saveActivities([{ ...saved, near: { quote, submission, status, notification } }]);
+  test.reload();
+  await test.submit(test.second);
+  expect(test.signed).toHaveLength(1);
+  expect(test.chain.broadcasts).toBe(1);
+  expect(loadStoredActivities()).toHaveLength(1);
+  expect(test.effects.onError).toHaveBeenLastCalledWith(expect.stringContaining("NEAR transfer from this account is still pending"));
+
+  test.chain.finalAt = finalAt;
+  test.chain.accessKeyNonce = 8;
+  test.reload();
+  await test.submit(test.second);
+  expect(test.effects.onError).not.toHaveBeenCalled();
+  expect(test.signed.map(tx => tx.nonce)).toEqual([8n, 9n]);
+  expect(test.chain.broadcasts).toBe(2);
+  expect(loadStoredActivities().find(activity => activity.id === saved.id)).toMatchObject({
+    sourceTxHash: test.firstHash(), near: { sourceOutcome: { hash: test.firstHash(), status: "confirmed" } },
+  });
+});
+
+it("releases an expired attempt after the finalized chain passes the signed block's validity window", async () => {
+  const test = setup();
+  await test.submit();
+  const [saved] = loadStoredActivities();
+  expect(saved).toMatchObject({ sourceTxHash: test.firstHash(), near: { submission: "attempted" } });
+
+  test.chain.finalHeight = referenceHeight + validityPeriod;
+  test.chain.blockHeight = test.chain.finalHeight + 1;
+  test.reload();
+  await test.submit(test.second);
+  expect(test.effects.onError).toHaveBeenLastCalledWith(expect.stringContaining("NEAR transfer from this account is still pending"));
+  expect(test.signed).toHaveLength(1);
+
+  test.chain.finalHeight++;
+  test.reload();
+  await test.submit(test.second);
+  expect(test.effects.onError).not.toHaveBeenCalled();
+  expect(test.signed.map(tx => tx.nonce)).toEqual([8n, 8n]);
+  expect(test.chain.broadcasts).toBe(2);
+  expect(loadStoredActivities().find(activity => activity.id === saved.id)).toMatchObject({
+    sourceTxHash: test.firstHash(), near: { submission: "not_sent", sourceOutcome: { hash: test.firstHash(), status: "expired" } },
+  });
+});
+
+it.each(["nonce was consumed", "archive is unavailable"] as const)("keeps an expired attempt guarded when the %s", async reason => {
+  const test = setup();
+  await test.submit();
+  test.chain.finalHeight = referenceHeight + validityPeriod + 1;
+  test.chain.blockHeight = test.chain.finalHeight;
+  if (reason === "nonce was consumed") test.chain.accessKeyNonce = 8;
+  else test.chain.archiveAvailable = false;
+  test.reload();
+
+  await test.submit(test.second);
+
+  expect(test.effects.onError).toHaveBeenLastCalledWith(expect.stringContaining("NEAR transfer from this account is still pending"));
+  expect(test.signed).toHaveLength(1);
+  expect(loadStoredActivities()).toMatchObject([{ sourceTxHash: test.firstHash(), near: { submission: "attempted" } }]);
+});
+
+it.each([
+  ["Miden withdrawal", true],
+  ["different NEAR account", true],
+  ["same NEAR account", false],
+  ["ambiguous funding account", false],
+] as const)("checks an unreadable %s before signing a new NEAR deposit", async (funding, canSign) => {
+  const test = setup();
+  const withdrawal = funding === "Miden withdrawal";
+  const route = findBridgeRoute(withdrawal ? "mainnet:near-miden-usdcx-to-near-usdc" : "mainnet:near-near-usdc-to-miden-usdcx")!;
+  const quote = nearQuoteSchema.parse((withdrawal ? fixtures.send : fixtures.receive).prepared);
+  if (funding === "different NEAR account") quote.quoteRequest.refundTo = "other.near";
+  const receipt = createActivity(route, "20", {
+    id: `act-near-${base58.encode(new Uint8Array(32).fill(19))}`,
+    near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending" },
+  });
+  const unreadable = { ...receipt, summary: null, near: { ...receipt.near,
+    quote: withdrawal || funding === "ambiguous funding account" ? undefined : quote,
+  } };
+  saveActivities([], [unreadable]);
+
+  await test.submit();
+
+  expect(test.signed).toHaveLength(canSign ? 1 : 0);
+  expect(test.chain.broadcasts).toBe(canSign ? 1 : 0);
+  if (!canSign) expect(test.effects.onError).toHaveBeenLastCalledWith(expect.stringMatching(/receipts? could not be checked/));
 });

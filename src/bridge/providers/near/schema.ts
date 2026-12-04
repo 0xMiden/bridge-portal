@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { bitcoinAddressSchema } from "../../bitcoin/address";
 import { solanaAddressSchema, solanaSignatureSchema } from "../../solana/address";
-import { nearAccountId, nearTransactionHash } from "../../near/chain";
+import { nearAccountId, nearSignedAttemptSchema, nearTransactionHash } from "../../near/chain";
 import { normalizeMidenAccountHex } from "../../miden-address";
 
 export const nearCorrelationId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
@@ -65,7 +65,8 @@ export const nearOperationSchema = z.object({
   notification: z.enum(["pending", "sent"]),
   // Legacy receipts have no retry time. Null closes automatic notification attempts.
   notificationRetryAt: z.number().int().nonnegative().nullable().optional(),
-  sourceOutcome: z.object({ hash: nearTransactionHash, status: z.enum(["confirmed", "failed"]) }).optional(),
+  signedAttempt: nearSignedAttemptSchema.optional().catch(undefined),
+  sourceOutcome: z.object({ hash: nearTransactionHash, status: z.enum(["confirmed", "failed", "expired"]) }).optional(),
   networkFee: z.string().max(100).optional(),
   statusUpdatedAt: z.iso.datetime().optional(),
   finalizedEvmTxHash: z.string().regex(/^0x[\da-f]{64}$/i).optional(),

@@ -40,12 +40,16 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     (current.status === incoming.status && current.statusUpdatedAt &&
       (!incoming.statusUpdatedAt || Date.parse(incoming.statusUpdatedAt) < Date.parse(current.statusUpdatedAt)));
   const observation = stale ? current : incoming;
-  const sourceHash = patch.sourceTxHash ?? activity.sourceTxHash;
-  const sourceOutcome = incoming.sourceOutcome?.hash === sourceHash ? incoming.sourceOutcome
-    : current.sourceOutcome?.hash === sourceHash ? current.sourceOutcome : undefined;
+  const sourceHash = stale && activity.sourceTxHash ? activity.sourceTxHash : patch.sourceTxHash ?? activity.sourceTxHash;
+  const pastOutcome = current.sourceOutcome?.hash === sourceHash ? current.sourceOutcome : undefined;
+  const nextOutcome = incoming.sourceOutcome?.hash === sourceHash ? incoming.sourceOutcome : undefined;
+  const sourceOutcome = nextOutcome?.status === "expired" ? pastOutcome ?? nextOutcome : nextOutcome ?? pastOutcome;
+  const submission = submissionOrder[current.submission] > submissionOrder[incoming.submission] ? current.submission : incoming.submission;
   const near: NearOperation = { ...current, ...observation, quote: current.quote,
+    signedAttempt: incoming.signedAttempt?.hash === sourceHash ? incoming.signedAttempt
+      : current.signedAttempt?.hash === sourceHash ? current.signedAttempt : undefined,
     sourceOutcome,
-    submission: submissionOrder[current.submission] > submissionOrder[incoming.submission] ? current.submission : incoming.submission,
+    submission: sourceOutcome?.status === "expired" ? "not_sent" : submission,
     fundingIssue: incoming.fundingIssue ?? current.fundingIssue,
     notification: current.notification === "sent" ? "sent" : incoming.notification,
     notificationRetryAt: current.notificationRetryAt === null || incoming.notificationRetryAt === null

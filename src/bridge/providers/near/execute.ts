@@ -7,10 +7,12 @@ import { isUserRejection } from "../../../wallets/errors";
 import { prepareBitcoinDeposit } from "./bitcoin-deposit";
 import { normalizeMidenAccountHex } from "../../miden-address";
 import { getMidenBlockInfo } from "../../miden-rpc";
-import { NearBroadcastRejected, nearDepositOutcome } from "../../near/rpc";
+import type { NearSignedAttempt } from "../../near/chain";
+import { NearBroadcastRejected } from "../../near/rpc";
 import { nearInput, nearPair, nearQuoteExpiry, validateNearDeposit, validateNearTxHash, verifyNearQuote } from "./quote";
 import { nearPost, notifyNearDeposit } from "./client";
 import type { NearInput, NearOperation, NearQuoteResponse } from "./schema";
+import { observeNearSource } from "./tracking";
 
 async function checkBalance(context: SubmissionContext, units: bigint) {
   const { route, input } = context;
@@ -114,11 +116,14 @@ async function submitExternalDeposit(context: SubmissionContext, binding: NearIn
   verifyNearQuote(quote, binding, false);
   const operation = await saveDepositReceipt(context, id, quote, deposit.networkFee);
   context.phase(deposit.prompt);
-  const payment = await requestFunding<string | { hash: string; broadcast: () => Promise<unknown> }>(context, operation, deposit.prepareSend);
+  const payment = await requestFunding<string | { hash: string; signedAttempt: NearSignedAttempt; broadcast: () => Promise<unknown> }>(
+    context, operation, deposit.prepareSend,
+  );
   const hash = typeof payment === "string" ? payment : payment.hash;
   const sourceTxHash = validateNearTxHash(context.route.source, hash);
   if (typeof payment !== "string") {
-    await context.persist({ sourceTxHash, near: { ...operation, submission: "attempted", notificationRetryAt: Date.now() + 30_000 } });
+    await context.persist({ sourceTxHash, near: { ...operation, submission: "attempted",
+      signedAttempt: payment.signedAttempt, notificationRetryAt: Date.now() + 30_000 } });
     try {
       await deposit.assertWallet();
       assertFundingCurrent(context, operation);
@@ -174,7 +179,7 @@ async function submitMidenDeposit(context: SubmissionContext, binding: NearInput
 }
 
 async function assertNoPendingNearAccountTransfer(context: SubmissionContext, account: string, id: string) {
-  const activities = await context.findActivities();
+  const activities = await context.findActivities(id);
   for (const activity of activities) {
     const source = activity.routeSnapshot?.source;
     const operation = activity.near;
@@ -183,10 +188,10 @@ async function assertNoPendingNearAccountTransfer(context: SubmissionContext, ac
         !["attempted", "accepted", "confirmed"].includes(operation.submission)) continue;
     const hash = activity.sourceTxHash;
     if (hash && operation.sourceOutcome?.hash === hash) continue;
-    if (hash) {
-      try {
-        if (await nearDepositOutcome(hash, account, source.contractId, new AbortController().signal)) continue;
-      } catch { /* An unknown hash or unavailable RPC cannot prove the prior payment was not sent. */ }
+    const { patch } = await observeNearSource(activity, new AbortController().signal);
+    if (patch.near?.sourceOutcome) {
+      const saved = await context.persistActivity(activity.id, patch);
+      if (saved.sourceTxHash && saved.near?.sourceOutcome?.hash === saved.sourceTxHash) continue;
     }
     throw new Error("A NEAR transfer from this account is still pending. Check its receipt before starting another.");
   }

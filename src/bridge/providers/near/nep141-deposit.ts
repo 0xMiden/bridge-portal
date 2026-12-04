@@ -2,6 +2,7 @@ import { base58, base64 } from "@scure/base";
 import { sha256 } from "@noble/hashes/sha256";
 import { actions, PublicKey, SignedTransaction, Transaction } from "near-api-js";
 import { z } from "zod";
+import type { NearSignedAttempt } from "../../near/chain";
 import { nearAccessKey, nearRpc, nearStorageDeposit, nearTokenBalance } from "../../near/rpc";
 import type { BridgeAsset } from "../../core/assets";
 import type { TransferSubmission } from "../../core/submission";
@@ -46,7 +47,7 @@ function sameBytes(left: Uint8Array, right: Uint8Array) {
   return left.length === right.length && left.every((value, i) => value === right[i]);
 }
 
-function verifiedPayment(transaction: Transaction, response: unknown) {
+function verifiedPayment(transaction: Transaction, blockHeight: number, response: unknown) {
   const bytes = signedBytes(response);
   const signed = SignedTransaction.decode(bytes);
   const unsigned = transaction.encode();
@@ -55,8 +56,10 @@ function verifiedPayment(transaction: Transaction, response: unknown) {
       signed.signature.signatureType !== transaction.publicKey.keyType || !transaction.publicKey.verify(digest, signed.signature.data)) {
     throw new Error("The NEAR wallet signature does not match the reviewed transfer.");
   }
+  const hash = base58.encode(digest);
+  const signedAttempt: NearSignedAttempt = { hash, blockHeight, publicKey: transaction.publicKey.toString(), nonce: transaction.nonce.toString() };
   return {
-    hash: base58.encode(digest),
+    hash, signedAttempt,
     broadcast: () => nearRpc("send_tx", { signed_tx_base64: base64.encode(bytes), wait_until: "INCLUDED" }),
   };
 }
@@ -99,7 +102,7 @@ export function prepareNep141Deposit(input: TransferSubmission, token: Extract<B
         const batch = method === "near_signTransactions";
         const result = await provider.request({ method, params: batch ? { transactions: [encoded] } : { transaction: encoded } }, nearChainId);
         const response = batch ? z.tuple([z.unknown()]).parse(result)[0] : result;
-        return verifiedPayment(transaction, response);
+        return verifiedPayment(transaction, key.block_height, response);
       };
     },
   };

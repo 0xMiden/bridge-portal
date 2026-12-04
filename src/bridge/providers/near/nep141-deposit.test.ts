@@ -71,7 +71,7 @@ function deposit(response: "intended" | "different transaction" | "different key
       broadcasts.push(SignedTransaction.decode(Buffer.from(params.signed_tx_base64, "base64")));
       result = { final_execution_status: "INCLUDED" };
     } else if (params.request_type === "view_access_key") {
-      result = { nonce: 7, permission: "FullAccess", block_hash: hash };
+      result = { nonce: 7, permission: "FullAccess", block_hash: hash, block_height: 200_000_000 };
     } else {
       const views: Record<string, unknown> = { ft_balance_of: quote.quote.amountIn,
         storage_balance_of: registered ? { total: storageCost } : null, storage_balance_bounds: { min: storageCost } };

@@ -46,8 +46,10 @@ export type SubmissionContext = {
   record: (patch: Partial<Activity>) => Activity;
   /** Require durable storage before asking a wallet to fund a NEAR quote. */
   persist: (patch: Partial<Activity>) => Promise<Activity>;
+  /** Save a previously recorded receipt before releasing its funding reservation. */
+  persistActivity: (id: string, patch: Partial<Activity>) => Promise<Activity>;
   findActivity: (id: string) => Promise<Activity | undefined>;
   /** Refresh durable receipts before an account-wide source funding check. */
-  findActivities: () => Promise<readonly Activity[]>;
+  findActivities: (id: string) => Promise<readonly Activity[]>;
   update: (patch: Partial<Activity>) => void;
 };

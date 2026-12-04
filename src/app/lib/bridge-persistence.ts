@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { receiptRouteSchema } from "../../bridge/core/receipt-route";
 import { bridgeProviders } from "../../bridge/providers/registry";
 import { applyActivityPatch, normalizeActivityState, type ActivityPersistence } from "../../bridge/activity";
@@ -8,9 +9,11 @@ import { isBridgeProvider } from "../../bridge/providers/registry";
 import { type Activity } from "./bridge-presentation";
 
 import type { BridgeEnvironment } from "../../config/environment";
-import { nearMidenAddress, nearOperationSchema } from "../../bridge/providers/near/schema";
+import { nearMidenAddress, nearOperationSchema, nearQuoteSchema } from "../../bridge/providers/near/schema";
 import { awaitsNearDeposit, nearExpectedAmount } from "../../bridge/providers/near/operation";
-import { isEvmAsset } from "../../bridge/core/assets";
+import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote } from "../../bridge/providers/near/quote";
+import { nearAccountId } from "../../bridge/near/chain";
+import { isEvmAsset, sameAsset } from "../../bridge/core/assets";
 import { normalizeMidenAccountHex } from "../../bridge/miden-address";
 import { shortAddress } from "../../wallets/identity";
 
@@ -107,6 +110,9 @@ function normalizeStoredActivity(activity: Activity): Activity | undefined {
     const operation = nearOperationSchema.safeParse(activity.near);
     if (!operation.success) return;
     const near = operation.data;
+    if (routeSnapshot.source.kind === "nep141" &&
+        (near.quote.quoteRequest.originAsset !== `nep141:${routeSnapshot.source.contractId}` ||
+          !nearAccountId.safeParse(near.quote.quoteRequest.refundTo).success)) return;
     // Earlier monitors could save 1Click's Miden note ID as the wallet transaction hash.
     if (activity.mode === "send" && activity.midenNoteId && activity.sourceTxHash === activity.midenNoteId) {
       const walletTx = activity.midenTxId !== activity.midenNoteId ? activity.midenTxId : undefined;
@@ -145,6 +151,35 @@ function normalizeStoredActivity(activity: Activity): Activity | undefined {
       [activity.id, activity.amount, activity.summary, activity.eta, activity.txHash].some(value => typeof value !== "string")) return;
   const network = routeEnvironment(routeSnapshot);
   return normalizeActivity({ ...activity, environment: network, routeSnapshot });
+}
+
+const fundingReceiptSchema = z.object({
+  provider: z.literal("near"),
+  mode: z.enum(["send", "receive"]),
+  routeId: z.string().min(1).max(200),
+  routeSnapshot: z.unknown(),
+  near: z.object({ quote: z.unknown() }).optional().catch(undefined),
+});
+
+function readFundingIdentity(raw: unknown) {
+  const parsed = fundingReceiptSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const { provider, mode, routeId, routeSnapshot, near } = parsed.data;
+  const snapshot = receiptRouteSchema.safeParse(routeSnapshot);
+  if (snapshot.success && (snapshot.data.provider !== provider || snapshot.data.id !== routeId || snapshot.data.mode !== mode)) return;
+  const quote = nearQuoteSchema.safeParse(near?.quote);
+  if (!quote.success) {
+    // A validated route can identify a withdrawal even when its quote is unreadable.
+    if (snapshot.success && snapshot.data.source.kind !== "nep141") return { nearAccount: null };
+    return;
+  }
+  try {
+    const pair = nearReceiptAssets(routeId, quote.data);
+    if (pair.mode !== mode || (snapshot.success && !sameAsset(snapshot.data.source, pair.source))) return;
+    const binding = nearTrackingInput(routeId, quote.data, pair);
+    verifySignedNearQuote(quote.data, binding, false, false);
+    return { nearAccount: pair.source.kind === "nep141" ? binding.externalAddress : null };
+  } catch { /* Leave a claim with an ambiguous funding identity guarded. */ }
 }
 
 type UnreadableClaim = { id?: string; raw: unknown };
@@ -211,7 +246,12 @@ function readHistory() {
   return {
     activities: [...history.values()],
     complete: Boolean(currentRows && legacyRows && !claims.length),
-    canFund: (id: string) => Boolean(currentRows && legacyRows && claims.every(claim => claim.id && claim.id !== id)),
+    canFund: (id: string, nearAccount?: string) => Boolean(currentRows && legacyRows && claims.every(claim => {
+      if (claim.id === id) return false;
+      if (nearAccount === undefined) return Boolean(claim.id);
+      const funding = readFundingIdentity(claim.raw);
+      return funding && funding.nearAccount !== nearAccount;
+    })),
     needsMigration,
     write(changes: Activity[]) {
       if (!currentRows) throw new Error("Cannot update unreadable receipt storage.");

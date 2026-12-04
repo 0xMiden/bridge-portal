@@ -1,23 +1,38 @@
 import { base64 } from "@scure/base";
 import { z } from "zod";
-import { nearRpcUrl, nearTransactionHash } from "./chain";
+import { nearArchivalRpcUrl, nearRpcUrl, nearTransactionHash, type NearSignedAttempt } from "./chain";
 
 const units = z.string().regex(/^(0|[1-9]\d{0,38})$/);
 const bytes = z.array(z.int().min(0).max(255)).max(32_768);
 const rpcId = "bridge-portal";
-const invalidTransactionResponse = z.object({
+const rpcErrorResponse = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.literal(rpcId),
-  error: z.object({ name: z.literal("HANDLER_ERROR"), cause: z.object({ name: z.literal("INVALID_TRANSACTION") }) }),
   result: z.undefined().optional(),
+});
+const invalidTransactionResponse = rpcErrorResponse.extend({
+  error: z.object({ name: z.literal("HANDLER_ERROR"), cause: z.object({ name: z.literal("INVALID_TRANSACTION") }) }),
+});
+const unknownTransactionResponse = rpcErrorResponse.extend({
+  error: z.object({ name: z.literal("HANDLER_ERROR"), cause: z.object({
+    name: z.literal("UNKNOWN_TRANSACTION"), info: z.object({ requested_transaction_hash: nearTransactionHash.optional() }).optional(),
+  }) }),
+});
+const accessKeySchema = z.object({
+  nonce: z.int().nonnegative(), block_hash: nearTransactionHash, block_height: z.int().nonnegative(), permission: z.unknown(),
 });
 
 export class NearBroadcastRejected extends Error {}
+class NearUnknownTransaction extends Error {}
 
 /** Talk to the pinned NEAR mainnet RPC. In particular, never retry a broadcast here. */
-export async function nearRpc(method: string, params: object, signal?: AbortSignal): Promise<unknown> {
+export function nearRpc(method: string, params: object, signal?: AbortSignal) {
+  return requestNearRpc(nearRpcUrl, method, params, signal);
+}
+
+async function requestNearRpc(url: string, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
   const timeout = AbortSignal.timeout(15_000);
-  const response = await fetch(nearRpcUrl, {
+  const response = await fetch(url, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: rpcId, method, params }),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -26,6 +41,12 @@ export async function nearRpc(method: string, params: object, signal?: AbortSign
   const payload = await response.json();
   if (method === "send_tx" && invalidTransactionResponse.safeParse(payload).success) {
     throw new NearBroadcastRejected("NEAR rejected the transaction.");
+  }
+  if (method === "tx" && "tx_hash" in params) {
+    const unknown = unknownTransactionResponse.safeParse(payload);
+    if (unknown.success && (unknown.data.error.cause.info?.requested_transaction_hash ?? params.tx_hash) === params.tx_hash) {
+      throw new NearUnknownTransaction();
+    }
   }
   if (payload.error || payload.result === undefined) throw new Error("NEAR mainnet could not confirm the request.");
   if (method === "send_tx" && !z.object({
@@ -56,16 +77,46 @@ export async function nearTokenBalance(contract: string, account: string) {
   return BigInt(units.parse(await tokenView(contract, "ft_balance_of", { account_id: account })));
 }
 
+async function readAccessKey(account: string, publicKey: string, finality: "optimistic" | "final", signal?: AbortSignal) {
+  const result = await nearRpc("query", { request_type: "view_access_key", finality, account_id: account, public_key: publicKey }, signal);
+  return accessKeySchema.parse(result);
+}
+
 export async function nearAccessKey(account: string, publicKey: string) {
-  const result = await nearRpc("query", { request_type: "view_access_key", finality: "optimistic", account_id: account, public_key: publicKey });
-  const key = z.object({ nonce: z.int().nonnegative(), block_hash: nearTransactionHash, permission: z.unknown() }).parse(result);
+  const key = await readAccessKey(account, publicKey, "optimistic");
   if (key.permission !== "FullAccess") throw new Error("Connect a full-access NEAR key to fund this transfer.");
   return key;
 }
 
+async function nearTransactionStatus(hash: string, sender: string, signal: AbortSignal) {
+  const params = { tx_hash: hash, sender_account_id: sender, wait_until: "NONE" };
+  try {
+    return await nearRpc("tx", params, signal);
+  } catch (error) {
+    if (!(error instanceof NearUnknownTransaction)) throw error;
+    return requestNearRpc(nearArchivalRpcUrl, "tx", params, signal);
+  }
+}
+
+async function hasExpiredUnusedNonce(sender: string, attempt: NearSignedAttempt, signal: AbortSignal) {
+  const key = await readAccessKey(sender, attempt.publicKey, "final", signal);
+  if (key.permission !== "FullAccess" || BigInt(key.nonce) >= BigInt(attempt.nonce)) return false;
+  const config = await nearRpc("EXPERIMENTAL_protocol_config", { block_id: key.block_hash }, signal);
+  const { transaction_validity_period: validity } = z.object({ transaction_validity_period: z.int().positive() }).parse(config);
+  return key.block_height - attempt.blockHeight > validity;
+}
+
 /** A lost broadcast reply can still be resolved by the saved hash and signer. */
-export async function nearDepositOutcome(hash: string, sender: string, contract: string, signal: AbortSignal) {
-  const response = await nearRpc("tx", { tx_hash: hash, sender_account_id: sender, wait_until: "NONE" }, signal);
+export async function nearDepositOutcome(hash: string, sender: string, contract: string, signal: AbortSignal, attempt?: NearSignedAttempt) {
+  let response;
+  try {
+    response = await nearTransactionStatus(hash, sender, signal);
+  } catch (error) {
+    if (!(error instanceof NearUnknownTransaction)) throw error;
+    // Both RPCs returned an explicit miss. Finalized state must also rule out execution and future inclusion.
+    if (attempt?.hash === hash && await hasExpiredUnusedNonce(sender, attempt, signal)) return "expired";
+    return;
+  }
   const final = z.object({
     final_execution_status: z.literal("FINAL"),
     transaction: z.object({ hash: z.literal(hash), signer_id: z.literal(sender), receiver_id: z.literal(contract) }),

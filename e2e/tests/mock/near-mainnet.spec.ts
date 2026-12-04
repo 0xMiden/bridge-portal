@@ -76,7 +76,8 @@ async function mockNearDeposit(page: Page, send: (route: Route, signedHash: stri
       return send(route, base58.encode(sha256(signed.transaction.encode())));
     }
     let result: unknown;
-    if (params.request_type === "view_access_key") result = { permission: "FullAccess", nonce: 10, block_hash: hash };
+    if (params.request_type === "view_access_key") result = { permission: "FullAccess", nonce: 10, block_hash: hash, block_height: 200_000_000 };
+    else if (method === "EXPERIMENTAL_protocol_config") result = { transaction_validity_period: 86_400 };
     else {
       expect(params.account_id).toBe(usdc);
       const views: Record<string, unknown> = { storage_balance_of: null, storage_balance_bounds: { min: storage, max: storage }, ft_balance_of: "25000000" };
@@ -84,6 +85,10 @@ async function mockNearDeposit(page: Page, send: (route: Route, signedHash: stri
       result = { result: Array.from(Buffer.from(JSON.stringify(views[params.method_name]))) };
     }
     return route.fulfill({ json: { id, jsonrpc: "2.0", result } });
+  });
+  await page.route("https://archival-rpc.mainnet.fastnear.com/", route => {
+    const { id } = route.request().postDataJSON();
+    return route.fulfill({ json: { id, jsonrpc: "2.0", error: { name: "HANDLER_ERROR", cause: { name: "UNKNOWN_TRANSACTION" } } } });
   });
   await page.route("**/api/near/status", route => {
     const deliveredHash = delivery?.();
