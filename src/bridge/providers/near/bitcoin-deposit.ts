@@ -1,12 +1,12 @@
 import type { TransferSubmission } from "../../core/submission";
-import { supportsBitcoinPayments } from "../../../wallets/bridge-wallet";
+import { bitcoinPaymentSupportMessage, supportsBitcoinPayments } from "../../../wallets/bridge-wallet";
 import { bitcoinAddressSchema } from "../../bitcoin/address";
 import type { NearQuoteResponse } from "./schema";
 
 export function prepareBitcoinDeposit(input: TransferSubmission, quote: NearQuoteResponse) {
   const wallet = input.externalWallet;
   if (wallet.family !== "bitcoin" || !supportsBitcoinPayments(wallet.provider)) {
-    throw new Error("Connect a Bitcoin wallet that supports payments.");
+    throw new Error(bitcoinPaymentSupportMessage);
   }
   const provider = wallet.provider;
   const recipient = bitcoinAddressSchema.parse(quote.quote.depositAddress);
@@ -21,9 +21,7 @@ export function prepareBitcoinDeposit(input: TransferSubmission, quote: NearQuot
     prompt: "Confirm the deposit in your Bitcoin wallet…",
     prepareSend: async () => {
       const paymentAccount = await assertWallet();
-      const payment = { recipient, amount };
-      if (provider.prepareTransfer) return provider.prepareTransfer(payment, sender, paymentAccount);
-      return () => provider.sendTransfer(payment);
+      return provider.prepareTransfer({ recipient, amount }, sender, paymentAccount);
     },
   };
 }

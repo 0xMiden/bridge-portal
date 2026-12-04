@@ -17,8 +17,10 @@ export type BitcoinProvider = Pick<BitcoinConnector, "getAccountAddresses" | "se
   provider?: { session?: { namespaces: Record<string, { methods: string[] }> } };
 };
 
-export function supportsBitcoinPayments(provider?: BitcoinProvider): provider is BitcoinProvider {
-  if (typeof provider?.sendTransfer !== "function") return false;
+export const bitcoinPaymentSupportMessage = "Connect a Bitcoin wallet that supports payments.";
+
+export function supportsBitcoinPayments(provider?: BitcoinProvider): provider is BitcoinProvider & Required<Pick<BitcoinProvider, "prepareTransfer">> {
+  if (typeof provider?.prepareTransfer !== "function") return false;
   // Reown's Wallet Standard connector exposes a sendTransfer stub.
   if (provider.wallet?.features && "bitcoin:connect" in provider.wallet.features) return false;
   if (provider.type === "WALLET_CONNECT") {

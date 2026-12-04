@@ -33,13 +33,15 @@ function setup(binding = bitcoinReceiveInput) {
   const accounts = { midenAccount: binding.midenAccount, externalAddress: binding.externalAddress };
   const walletRequest = vi.fn();
   const sendTransfer = vi.fn().mockResolvedValue("ab".repeat(32));
-  const assertAccount = vi.fn().mockResolvedValue(undefined);
+  const prepareTransfer = vi.fn().mockResolvedValue(sendTransfer);
+  const paymentAccount = { address: accounts.externalAddress, purpose: "payment", publicKey: "reviewed-key" };
+  const assertAccount = vi.fn().mockResolvedValue(paymentAccount);
   const input: TransferSubmission = {
     ...accounts, routeId: route.id, environment: "mainnet", amount: "0.001",
     insufficientBalance: false, sourceBalance: "", midenAsset: null,
     quote: { ...nearQuoteResult(quote, route.id), request: { ...accounts, amount: "0.001", routeId: route.id, recovery: route.recovery } },
     externalWallet: { family: "bitcoin", connected: true, address: accounts.externalAddress, assertAccount,
-      provider: { sendTransfer, getAccountAddresses: vi.fn() } },
+      provider: { sendTransfer: vi.fn(), prepareTransfer, getAccountAddresses: vi.fn() } },
     midenWallet: { connected: true, address: accounts.midenAccount, assertAccount: vi.fn(), requestTransaction: walletRequest },
   };
   const effects = { openExternalWallet: vi.fn(), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(),
@@ -49,12 +51,26 @@ function setup(binding = bitcoinReceiveInput) {
     if (String(path).endsWith("prepare")) return Response.json(quote);
     return Response.json(nearStatus(quote));
   });
-  return { input, effects, quote, walletRequest, sendTransfer, assertAccount };
+  return { input, effects, quote, walletRequest, sendTransfer, prepareTransfer, paymentAccount, assertAccount };
 }
+
+it("Rejects an unbound Sats Connect funding connector", async () => {
+  const test = setup();
+  if (test.input.externalWallet.family !== "bitcoin") throw new Error("Expected a Bitcoin wallet");
+  test.input.externalWallet.provider = { getAccountAddresses: vi.fn(), sendTransfer: test.sendTransfer };
+
+  await submitBridgeTransfer(test.input, test.effects);
+
+  expect(test.sendTransfer, "the unbound sendTransfer must not be called").not.toHaveBeenCalled();
+  expect(loadStoredActivities()).toEqual([]);
+  expect(test.effects.onPhaseChange).not.toHaveBeenCalledWith("Confirm the deposit in your Bitcoin wallet…");
+  expect(test.effects.onError).toHaveBeenCalledWith("Connect a Bitcoin wallet that supports payments.");
+});
 
 it("saves the attempt before one Bitcoin payment, resumes after reload and tracks native hashes through delivery", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const test = setup();
+  test.assertAccount.mockResolvedValueOnce({ ...test.paymentAccount, publicKey: "initial-key" });
   test.sendTransfer.mockImplementation(async () => {
     expect(loadStoredActivities()[0]).toMatchObject({ near: { submission: "attempted", status: "PENDING_DEPOSIT" } });
     return "ab".repeat(32);
@@ -69,7 +85,9 @@ it("saves the attempt before one Bitcoin payment, resumes after reload and track
   const saved = loadStoredActivities()[0];
   expect(saved).toMatchObject({ destination: test.input.midenAccount, near: { quote: { quoteRequest: { refundTo: test.input.externalAddress } } } });
   expect(saved).toMatchObject({ sourceTxHash: "ab".repeat(32), near: { submission: "accepted", notification: "pending" } });
-  expect(test.sendTransfer).toHaveBeenCalledExactlyOnceWith({ recipient: test.quote.quote.depositAddress, amount: "100000" });
+  expect(test.prepareTransfer).toHaveBeenCalledExactlyOnceWith(
+    { recipient: test.quote.quote.depositAddress, amount: "100000" }, test.quote.quoteRequest.refundTo, test.paymentAccount,
+  );
   test.effects.activities = new ActivityStore(activityPersistence);
   test.effects.activities.sync();
   await submitBridgeTransfer(test.input, test.effects);
@@ -225,6 +243,60 @@ it.each(["WalletStandardConnector", "BitcoinWalletConnectConnector"])("checks %s
   expect(loadStoredActivities()).toEqual([]);
   expect(send).not.toHaveBeenCalled();
   expect(test.effects.onError).toHaveBeenCalledWith(expect.stringMatching(/supports payments/));
+});
+
+async function setupWalletConnect() {
+  const { bitcoin, bitcoinTestnet } = await import("@reown/appkit/networks");
+  const entry = import.meta.resolve("@reown/appkit-adapter-bitcoin");
+  const { BitcoinWalletConnectConnector } = await import(new URL("../src/connectors/BitcoinWalletConnectConnector.js", entry).href);
+  const sender = bitcoinReceiveInput.externalAddress;
+  const payment = { recipient: nearQuoteFixture(bitcoinReceiveInput).quote.depositAddress, amount: "100000" };
+  const account = { address: sender, purpose: "payment" };
+  const authorization = {
+    accounts: [`${bitcoin.caipNetworkId}:3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy`, `${bitcoin.caipNetworkId}:${sender}`],
+    methods: ["getAccountAddresses", "sendTransfer"],
+  };
+  const request = vi.fn().mockResolvedValue({ txid: "ab".repeat(32) });
+  const provider = { session: { topic: "reviewed-session", namespaces: { bip122: authorization } }, request };
+  const getActiveChain = vi.fn().mockReturnValue(bitcoin);
+  const connector = new BitcoinWalletConnectConnector({ provider, chains: [bitcoin, bitcoinTestnet], getActiveChain });
+  const prepare = () => connector.prepareTransfer(payment, sender, account);
+  return { bitcoin, bitcoinTestnet, sender, payment, authorization, request, provider, getActiveChain, connector, prepare };
+}
+
+it("dispatches WalletConnect payment with the reviewed account and captured mainnet chain", async () => {
+  const test = await setupWalletConnect();
+  const send = await test.prepare();
+  test.getActiveChain.mockReturnValue(test.bitcoinTestnet);
+
+  await expect(send()).resolves.toBe("ab".repeat(32));
+
+  expect(test.request).toHaveBeenCalledExactlyOnceWith({
+    method: "sendTransfer",
+    params: { account: test.sender, recipientAddress: test.payment.recipient, amount: test.payment.amount },
+  }, test.bitcoin.caipNetworkId);
+});
+
+it.each(["case", "chain", "getAccountAddresses", "sendTransfer"])("rejects WalletConnect preparation when %s authorization differs", async change => {
+  const test = await setupWalletConnect();
+  if (change === "case") test.authorization.accounts = [`${test.bitcoin.caipNetworkId}:${test.sender.toLowerCase()}`];
+  else if (change === "chain") test.authorization.accounts = [`${test.bitcoinTestnet.caipNetworkId}:${test.sender}`];
+  else test.authorization.methods = test.authorization.methods.filter(method => method !== change);
+
+  await expect(test.prepare()).rejects.toThrow(/authorization changed/);
+  expect(test.request).not.toHaveBeenCalled();
+});
+
+it.each(["provider", "topic", "account", "getAccountAddresses", "sendTransfer"])("skips WalletConnect dispatch after a change to %s", async change => {
+  const test = await setupWalletConnect();
+  const send = await test.prepare();
+  if (change === "provider") test.connector.provider = { ...test.provider };
+  else if (change === "topic") test.provider.session.topic = "replacement-session";
+  else if (change === "account") test.authorization.accounts.pop();
+  else test.authorization.methods = test.authorization.methods.filter(method => method !== change);
+
+  await expect(send()).rejects.toThrow(/authorization changed/);
+  expect(test.request).not.toHaveBeenCalled();
 });
 
 it.each([

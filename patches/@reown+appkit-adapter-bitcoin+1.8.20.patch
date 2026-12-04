@@ -83,6 +83,53 @@ diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/
      }
      async signPSBT({ psbt, broadcast = false, signInputs }) {
          const signInputObj = signInputs?.[0];
+diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
+--- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
++++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
+@@ -1,5 +1,6 @@
+ import UniversalProvider from '@walletconnect/universal-provider';
+ import {} from '@reown/appkit';
++import { bitcoin } from '@reown/appkit/networks';
+ import { ConstantsUtil as CommonConstantsUtil, ConstantsUtil } from '@reown/appkit-common';
+ import { ChainController, WalletConnectConnector, WcHelpersUtil } from '@reown/appkit-controllers';
+ import { HelpersUtil } from '@reown/appkit-utils';
+@@ -44,6 +45,36 @@
+         });
+         return result.txid;
+     }
++    async prepareTransfer({ recipient, amount }, reviewedSender, verifiedPayment) {
++        if (verifiedPayment?.purpose !== AddressPurpose.Payment || verifiedPayment.address !== reviewedSender) {
++            throw new Error('Your Bitcoin payment account changed. Review the transfer again.');
++        }
++        const chain = this.getActiveChain()?.caipNetworkId;
++        if (chain !== bitcoin.caipNetworkId) {
++            throw new Error('Connect a Bitcoin mainnet payment account.');
++        }
++        const provider = this.provider;
++        const topic = provider.session?.topic;
++        const account = `${chain}:${reviewedSender}`;
++        const assertAuthorized = () => {
++            const session = provider.session;
++            const namespace = session?.namespaces.bip122;
++            if (this.provider !== provider || !topic || session?.topic !== topic ||
++                !namespace?.methods?.includes('getAccountAddresses') || !namespace.methods.includes('sendTransfer') ||
++                !namespace.accounts?.includes(account)) {
++                throw new Error('Your Bitcoin wallet authorization changed. Review the transfer again.');
++            }
++        };
++        assertAuthorized();
++        return async () => {
++            assertAuthorized();
++            const result = await provider.request({
++                method: 'sendTransfer',
++                params: { account: reviewedSender, recipientAddress: recipient, amount }
++            }, chain);
++            return result.txid;
++        };
++    }
+     async getAccountAddresses() {
+         this.checkIfMethodIsSupported('getAccountAddresses');
+         const account = this.getAccount(true);
 diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
 --- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
 +++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js

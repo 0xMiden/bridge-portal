@@ -4,7 +4,7 @@ import { useAppKitAccount, useAppKitProvider, useWalletInfo } from "@reown/appki
 import { bitcoin } from "@reown/appkit/networks";
 import { isBitcoinAddress } from "../../bridge/bitcoin/address";
 import { appKit } from "../AppKitProvider";
-import { supportsBitcoinPayments, type BitcoinProvider } from "../bridge-wallet";
+import { bitcoinPaymentSupportMessage, supportsBitcoinPayments, type BitcoinProvider } from "../bridge-wallet";
 
 type PaymentAccount = Pick<ReturnType<typeof useAppKitAccount>, "isConnected" | "address" | "caipAddress" | "allAccounts">;
 
@@ -22,7 +22,7 @@ export function useBitcoinWallet(requirePayment: boolean) {
   const validAccount = typeof provider?.getAccountAddresses === "function" && isMainnetPaymentAccount(account, address);
   const valid = validAccount && (!requirePayment || supportsBitcoinPayments(provider));
   const warning = !account.isConnected || valid ? "" : validAccount
-    ? "Connect a Bitcoin wallet that supports payments." : "Connect a Bitcoin mainnet payment account.";
+    ? bitcoinPaymentSupportMessage : "Connect a Bitcoin mainnet payment account.";
 
   async function assertAccount(reviewedAddress: string) {
     if (!provider?.getAccountAddresses) throw new Error("Connect your Bitcoin wallet before transferring.");
