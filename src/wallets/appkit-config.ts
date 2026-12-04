@@ -1,4 +1,6 @@
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
+import { UniversalAdapter } from "@reown/appkit";
+import { nearMainnet, nearNamespace } from "./near/network";
 import { BitcoinAdapter } from "@reown/appkit-adapter-bitcoin";
 import { SolanaAdapter } from "@reown/appkit-adapter-solana";
 import { sepolia, baseSepolia, arbitrumSepolia, mainnet, base, arbitrum, polygon, robinhood, bitcoin, solana } from "@reown/appkit/networks";
@@ -10,7 +12,8 @@ import { SITE_DESCRIPTION, SITE_NAME } from "../config/site";
 export const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID!;
 
 const evmNetworks: [AppKitNetwork, ...AppKitNetwork[]] = [sepolia, arcTestnet, baseSepolia, arbitrumSepolia, mainnet, arcMainnet, base, arbitrum, polygon, robinhood];
-export const networks: [AppKitNetwork, ...AppKitNetwork[]] = [...evmNetworks, bitcoin, solana];
+export const networks: [AppKitNetwork, ...AppKitNetwork[]] = [...evmNetworks, bitcoin, solana, nearMainnet];
+export const nearAdapter = new UniversalAdapter({ namespace: nearNamespace, networks: [nearMainnet], adapterType: "universal" });
 export const bitcoinAdapter = new BitcoinAdapter({ projectId });
 export const solanaAdapter = new SolanaAdapter();
 

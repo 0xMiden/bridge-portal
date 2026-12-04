@@ -24,6 +24,8 @@ export type QuoteResult = {
 } & (
   | {
       kind: "near";
+      /** Extra NEAR paid to register the signed deposit account on the token contract, in yoctoNEAR. */
+      storageDeposit?: string;
       authorization: import("../providers/near/schema").NearQuoteResponse;
     }
   | {

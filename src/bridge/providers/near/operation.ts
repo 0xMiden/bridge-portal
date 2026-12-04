@@ -9,6 +9,19 @@ export function awaitsNearDeposit(status: NearStatus) {
   return status === "PENDING_DEPOSIT" || status === "KNOWN_DEPOSIT_TX";
 }
 
+export function needsNearSourceOutcome({ mode, near, routeSnapshot, sourceTxHash }: BridgeActivity) {
+  return mode === "receive" && routeSnapshot?.source.kind === "nep141" && Boolean(sourceTxHash) &&
+    near?.submission !== "not_sent" && near?.submission !== "declined" &&
+    near?.sourceOutcome?.hash !== sourceTxHash;
+}
+
+export function hasUnconfirmedNearBroadcast(activity: BridgeActivity) {
+  const { near } = activity;
+  // A saved hash can still be unknown on NEAR when 1Click reports a terminal failure.
+  return Boolean(near && needsNearSourceOutcome(activity) &&
+    (near.submission === "attempted" || near.status === "FAILED"));
+}
+
 export function missingNearSettlement(activity: BridgeActivity) {
   return activity.near?.status === "SUCCESS" && (activity.receivedAmount === undefined || !activity.destinationTxHash);
 }
@@ -27,8 +40,16 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     (current.status === incoming.status && current.statusUpdatedAt &&
       (!incoming.statusUpdatedAt || Date.parse(incoming.statusUpdatedAt) < Date.parse(current.statusUpdatedAt)));
   const observation = stale ? current : incoming;
+  const sourceHash = stale && activity.sourceTxHash ? activity.sourceTxHash : patch.sourceTxHash ?? activity.sourceTxHash;
+  const pastOutcome = current.sourceOutcome?.hash === sourceHash ? current.sourceOutcome : undefined;
+  const nextOutcome = incoming.sourceOutcome?.hash === sourceHash ? incoming.sourceOutcome : undefined;
+  const sourceOutcome = nextOutcome?.status === "expired" ? pastOutcome ?? nextOutcome : nextOutcome ?? pastOutcome;
+  const submission = submissionOrder[current.submission] > submissionOrder[incoming.submission] ? current.submission : incoming.submission;
   const near: NearOperation = { ...current, ...observation, quote: current.quote,
-    submission: submissionOrder[current.submission] > submissionOrder[incoming.submission] ? current.submission : incoming.submission,
+    signedAttempt: incoming.signedAttempt?.hash === sourceHash ? incoming.signedAttempt
+      : current.signedAttempt?.hash === sourceHash ? current.signedAttempt : undefined,
+    sourceOutcome,
+    submission: sourceOutcome?.status === "expired" ? "not_sent" : submission,
     fundingIssue: incoming.fundingIssue ?? current.fundingIssue,
     notification: current.notification === "sent" ? "sent" : incoming.notification,
     notificationRetryAt: current.notificationRetryAt === null || incoming.notificationRetryAt === null
@@ -39,7 +60,8 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     refundedAmount: observation.refundedAmount ?? current.refundedAmount,
     refundReason: observation.refundReason ?? current.refundReason,
   };
-  const replacement = patch.sourceTxHash && activity.sourceTxHash && (activity.routeSnapshot?.source.network === "solana"
+  const sourceNetwork = activity.routeSnapshot?.source.network;
+  const replacement = patch.sourceTxHash && activity.sourceTxHash && (sourceNetwork === "solana" || sourceNetwork === "near"
     ? patch.sourceTxHash !== activity.sourceTxHash : patch.sourceTxHash.toLowerCase() !== activity.sourceTxHash.toLowerCase());
   if (stale) {
     // A late wallet callback may identify the original of an already settled replacement.

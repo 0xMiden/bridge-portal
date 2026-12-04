@@ -59,6 +59,13 @@ export async function submitBridgeTransfer(
     if (!recorded) return;
     recorded = effects.activities.patch(recorded.id, patch) ?? recorded;
   };
+  const nearFundingAccount = route.source.kind === "nep141" ? input.externalAddress : undefined;
+  async function saveReceipt(id: string) {
+    const saved = await effects.activities.sync?.(id, nearFundingAccount);
+    const receipt = effects.activities.get?.(id);
+    if (!saved || !receipt || receipt.unsavedChanges) throw new Error("Save this receipt before opening the wallet. Storage is unavailable.");
+    return receipt.activity;
+  }
   effects.onSubmittingChange(true);
   try {
     if (!validateBridgeWallet(route, input)) {
@@ -98,24 +105,31 @@ export async function submitBridgeTransfer(
       phase: effects.onPhaseChange,
       update,
       findActivity: async id => {
-        const complete = await effects.activities.sync?.(id);
+        const complete = await effects.activities.sync?.(id, nearFundingAccount);
         const known = effects.activities.get?.(id)?.activity;
         if (!complete && (!known?.near || known.near.submission === "prepared")) {
           throw new Error("Storage is unavailable. The existing receipt could not be checked.");
         }
         return known;
       },
+      findActivities: async id => {
+        if (!effects.activities.sync || !effects.activities.getSnapshot || !await effects.activities.sync(id, nearFundingAccount)) {
+          throw new Error("Storage is unavailable. Existing NEAR receipts could not be checked.");
+        }
+        return effects.activities.getSnapshot().receipts.map(receipt => receipt.activity);
+      },
       persist: async patch => {
         if (!effects.activities.get || !effects.activities.sync) throw new Error("Receipt storage is unavailable. Do not submit this transfer.");
         const firstSave = !recorded;
         if (!recorded) recorded = effects.activities.record(createActivity(route, input.amount, patch));
         else update(patch);
-        const saved = await effects.activities.sync(recorded.id);
-        const receipt = effects.activities.get(recorded.id);
-        if (!saved || !receipt || receipt.unsavedChanges) throw new Error("Save this receipt before opening the wallet. Storage is unavailable.");
-        recorded = receipt.activity;
+        recorded = await saveReceipt(recorded.id);
         if (firstSave) effects.navigate(`/activity/${recorded.id}`);
         return recorded;
+      },
+      persistActivity: async (id, patch) => {
+        effects.activities.patch(id, patch);
+        return saveReceipt(id);
       },
       record: (patch) => {
         if (recorded) {

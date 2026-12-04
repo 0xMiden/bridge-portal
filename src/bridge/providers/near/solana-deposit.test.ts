@@ -1,7 +1,6 @@
 import { Connection, PublicKey, SystemInstruction, type Transaction } from "@solana/web3.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { findBridgeRoute } from "../../core/routes";
-import type { SubmissionContext } from "../../core/submission";
 import { prepareSolanaDeposit } from "./solana-deposit";
 import { nearQuoteFixture, nearTestInput } from "../../../../test/near-quotes";
 import signed from "../../../../test/fixtures/near-solana.json";
@@ -25,10 +24,10 @@ function setup() {
     session: { namespaces: { solana: { methods: ["solana_signTransaction"], accounts: [`solana:${mainnet.slice(0, 32)}:${address}`] } } },
     sendTransaction: send, signAndSendTransaction: vi.fn() };
   const assertAccount = vi.fn();
-  const context: SubmissionContext = { route, input: { ...binding,
+  const context: Parameters<typeof prepareSolanaDeposit>[0] = { route, input: { ...binding,
     externalWallet: { family: "solana", connected: true, address, provider, connection, assertAccount },
     midenWallet: { connected: true, address: binding.midenAccount }, insufficientBalance: false, sourceBalance: "", midenAsset: null,
-  }, phase: vi.fn(), persist: vi.fn(), record: vi.fn(), update: vi.fn(), findActivity: vi.fn() };
+  }, phase: vi.fn() };
   return { context, quote, genesis, simulation, connection, provider, send, assertAccount };
 }
 afterEach(() => vi.restoreAllMocks());

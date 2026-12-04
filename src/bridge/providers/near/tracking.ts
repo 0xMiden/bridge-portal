@@ -1,15 +1,38 @@
 import { formatUnits } from "viem";
-import type { ActivityMonitor } from "../../core/provider";
+import type { ActivityMonitor, ActivityObservation } from "../../core/provider";
+import type { Activity } from "../../core/models";
+import { nearDepositOutcome } from "../../near/rpc";
 import { nearPost, notifyNearDeposit } from "./client";
 import { nearStatusResponseSchema } from "./schema";
 import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote, validateNearTxHash } from "./quote";
 import { observeNearEvmSource } from "./evm-source";
-import { awaitsNearDeposit, missingNearSettlement } from "./operation";
+import { awaitsNearDeposit, hasUnconfirmedNearBroadcast, missingNearSettlement, needsNearSourceOutcome } from "./operation";
+
+export async function observeNearSource(activity: Activity, signal: AbortSignal): Promise<ActivityObservation> {
+  const asset = activity.routeSnapshot?.source;
+  if (asset?.kind !== "nep141") return observeNearEvmSource(activity, signal);
+  const operation = activity.near;
+  const hash = activity.sourceTxHash;
+  if (!hash || !operation || operation.sourceOutcome?.hash === hash) return { patch: {} };
+  try {
+    const attempt = operation.originTxHashes?.includes(hash) ? undefined : operation.signedAttempt;
+    const status = await nearDepositOutcome(hash, operation.quote.quoteRequest.refundTo, asset.contractId, signal, attempt);
+    if (status === "expired") return { patch: { failureLeg: "source", near: { ...operation, submission: "not_sent",
+      sourceOutcome: { hash, status } } } };
+    if (status === "failed") return { patch: { failureLeg: "source", near: { ...operation, status: "FAILED",
+      sourceOutcome: { hash, status } } },
+      warning: "The token transfer failed on NEAR. Open the transaction in NearBlocks for details." };
+    if (status === "confirmed") return { patch: { near: { ...operation, submission: "confirmed",
+      sourceOutcome: { hash, status } } } };
+  } catch { signal.throwIfAborted(); }
+  return { patch: {} };
+}
 
 export const nearMonitor: ActivityMonitor = {
   canPoll: (activity, refresh) => {
     const { near } = activity;
     if (!near || near.submission === "declined" || near.submission === "not_sent") return false;
+    if (needsNearSourceOutcome(activity)) return true;
     if (near.status === "SUCCESS") return !near.statusUpdatedAt || Boolean(refresh && missingNearSettlement(activity));
     return near.status !== "REFUNDED" && near.status !== "FAILED";
   },
@@ -32,20 +55,26 @@ export const nearMonitor: ActivityMonitor = {
       const detected = activity.mode === "receive" && singleDeposit && (!activity.sourceTxHash || funded)
         ? status.swapDetails.originChainTxHashes[0].hash : undefined;
       const sourceActivity = !activity.sourceTxHash && detected ? { ...activity, sourceTxHash: detected } : activity;
-      const source = activity.mode === "receive" && waiting && awaitsNearDeposit(operation.status)
-        ? await observeNearEvmSource(sourceActivity, signal) : { patch: {} };
+      const source = needsNearSourceOutcome(sourceActivity) ||
+        (activity.mode === "receive" && activity.routeSnapshot?.source.kind !== "nep141" && waiting && awaitsNearDeposit(operation.status))
+        ? await observeNearSource(sourceActivity, signal) : { patch: {} };
       if (source.patch.failureLeg === "source") return { ...source, patch: { sourceTxHash: detected, ...source.patch } };
       // A pending receipt gets one delayed notification retry. Only status establishes delivery.
       const retryAt = operation.notificationRetryAt;
       const sourceHash = source.patch.sourceTxHash ?? activity.sourceTxHash;
       const depositHash = activity.mode === "send" ? activity.midenNoteId : sourceHash;
+      const sourceOutcome = source.patch.near?.sourceOutcome ?? operation.sourceOutcome;
+      const sourceReady = activity.routeSnapshot?.source.kind !== "nep141" || operation.submission !== "attempted" ||
+        (sourceOutcome?.status === "confirmed" && sourceOutcome.hash === sourceHash);
       // The note ID is saved before the wallet prompt. Wait for the source transaction before notifying.
       const notification = status.status === "PENDING_DEPOSIT" && operation.status === "PENDING_DEPOSIT" && sourceHash && depositHash &&
-        operation.notification === "pending" && retryAt !== null && (retryAt ?? 0) <= Date.now()
+        sourceReady && operation.notification === "pending" && retryAt !== null && (retryAt ?? 0) <= Date.now()
         ? await notifyNearDeposit({ ...body, txHash: depositHash }, null, signal) : undefined;
       const destinationTxHash = status.status === "SUCCESS" ? status.swapDetails.destinationChainTxHashes[0]?.hash : undefined;
       return { warning: source.warning, patch: {
         ...source.patch,
+        failureLeg: activity.routeSnapshot?.source.kind === "nep141" && status.status === "FAILED" &&
+          sourceOutcome?.status === "confirmed" && sourceOutcome.hash === sourceHash ? "destination" : source.patch.failureLeg,
         sourceTxHash: source.patch.sourceTxHash ?? detected,
         destinationTxHash,
         midenTxId: activity.mode === "receive" ? destinationTxHash : undefined,
@@ -62,12 +91,15 @@ export const nearMonitor: ActivityMonitor = {
     } catch (error) {
       signal.throwIfAborted();
       // Independent chain evidence remains available when 1Click cannot return a valid status.
-      const source = activity.mode === "receive" && awaitsNearDeposit(operation.status)
-        ? await observeNearEvmSource(activity, signal) : { patch: {} };
+      const source = needsNearSourceOutcome(activity) ||
+        (activity.mode === "receive" && activity.routeSnapshot?.source.kind !== "nep141" && awaitsNearDeposit(operation.status))
+        ? await observeNearSource(activity, signal) : { patch: {} };
       if (source.patch.failureLeg === "source") return source;
+      const statusError = error instanceof Error ? error.message : "NEAR status is unavailable.";
+      if (hasUnconfirmedNearBroadcast(activity)) return { patch: source.patch, warning: statusError };
       return { patch: source.patch,
         warning: operation.status === "SUCCESS" ? "Delivery was confirmed. The settled amount could not be refreshed."
-          : `${error instanceof Error ? error.message : "NEAR status is unavailable."} Transfer remains pending. Retry here; do not send another deposit.` };
+          : `${statusError} Transfer remains pending. Retry here; do not send another deposit.` };
     }
   },
 };

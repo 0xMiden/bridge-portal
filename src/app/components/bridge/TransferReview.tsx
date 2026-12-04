@@ -66,6 +66,9 @@ export function TransferReview({ review, quote, walletsChanged, onCancel, onConf
             { label: "Provider", value: bridgeProviders[route.provider].label },
             fees.showEta && { label: "Estimated time", value: review.quote?.estimatedSeconds !== undefined ? `About ${review.quote.estimatedSeconds} seconds` : estimate.eta },
             { label: "Network fee", value: quote.networkFee },
+            review.quote?.kind === "near" && review.quote.storageDeposit !== undefined && BigInt(review.quote.storageDeposit) > 0n && {
+              label: "Token storage registration", value: `${formatUnits(BigInt(review.quote.storageDeposit), 24)} NEAR`,
+            },
             { label: fees.label, value: quote.fee },
             total !== undefined && { label: `Total ${route.source.symbol}`, value: `${total} ${route.source.symbol}` },
           ]} />
