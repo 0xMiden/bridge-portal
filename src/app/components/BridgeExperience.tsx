@@ -33,7 +33,7 @@ export function BridgeExperience() {
 }
 
 function BridgeForm({ environment }: { environment: BridgeEnvironment }) {
-  const { draft, dispatch } = useBridgeDraft(environment);
+  const { draft, dispatch, rememberForRecovery } = useBridgeDraft(environment);
   const wallets = useBridgeWallets(draft.route);
   const transfer = useBridgeTransfer(draft, wallets, environment);
   const panelsRef = useRef<HTMLDivElement>(null);
@@ -89,7 +89,8 @@ function BridgeForm({ environment }: { environment: BridgeEnvironment }) {
                 onRetry={() => { void transfer.quote.providers.refetch(); }}
                 onSelect={route => editDraft({ type: "route", route })} />
             ) : null}
-            <TransferRouteCard draft={draft} transfer={transfer} onPrimaryAction={handlePrimaryAction}>
+            <TransferRouteCard draft={draft} transfer={transfer}
+              onPrimaryAction={handlePrimaryAction} onRecoveryNavigate={rememberForRecovery}>
               {transfer.review ? (
                 <TransferReview review={transfer.review} quote={transfer.quote} walletsChanged={transfer.walletsChanged}
                   onCancel={transfer.cancelReview} onConfirm={transfer.confirmReview} />

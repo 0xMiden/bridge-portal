@@ -9,6 +9,7 @@ import { BalanceProvider } from "../../bridge/BalanceProvider";
 import { ActivityProvider } from "./ActivityProvider";
 import { ActivityNavigationProvider } from "./ActivityNavigationProvider";
 import { NetworkProvider, useBridgeEnvironment } from "./NetworkProvider";
+import { RecoveryDraftProvider } from "./bridge/RecoveryDraftProvider";
 
 // The MidenFi provider eager-loads the Miden SDK WASM, so it must stay out of
 // the server render — load it client-only. Mounting it here (at the app root)
@@ -48,7 +49,9 @@ function NetworkWalletProviders({ children }: { children: ReactNode }) {
   return (
     <BalanceProvider key={environment}>
       <RejectionGuard />
-      <MidenWalletProvider>{children}</MidenWalletProvider>
+      <MidenWalletProvider>
+        <RecoveryDraftProvider>{children}</RecoveryDraftProvider>
+      </MidenWalletProvider>
     </BalanceProvider>
   );
 }

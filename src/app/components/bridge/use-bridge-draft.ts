@@ -6,6 +6,7 @@ import { routeSwitchChangesAsset } from "../../../bridge/core/rules";
 import { bridgeProviders, isBridgeProvider } from "../../../bridge/providers/registry";
 import type { BridgeEnvironment } from "../../../config/environment";
 import { loadStoredMode, loadStoredRoute, loadStoredRouteId, saveStoredMode, saveStoredRoute } from "../../lib/bridge-persistence";
+import { useRecoveryDraft } from "./RecoveryDraftProvider";
 
 export interface BridgeDraft {
   route: BridgeRoute;
@@ -53,16 +54,20 @@ function reduceDraft(state: BridgeDraft, action: DraftAction): BridgeDraft {
   }
 }
 
-/** Route edits reset dependent fields together; only the route is persisted. */
+/** Route edits reset dependent fields together. Recovery can resume the current draft once. */
 export function useBridgeDraft(environment: BridgeEnvironment) {
   const params = useSearchParams();
-  const [draft, dispatch] = useReducer(reduceDraft, null, (): BridgeDraft => ({
+  const [recoveryDraft, setRecoveryDraft] = useRecoveryDraft();
+  const [draft, dispatch] = useReducer(reduceDraft, recoveryDraft, (saved): BridgeDraft => saved ?? ({
     route: initialRoute(params, environment),
     amount: "",
   }));
   useEffect(() => {
+    setRecoveryDraft(null);
+  }, [setRecoveryDraft]);
+  useEffect(() => {
     saveStoredRoute(draft.route.provider, draft.route.id, environment);
     saveStoredMode(draft.route.mode, environment);
   }, [draft.route, environment]);
-  return { draft, dispatch };
+  return { draft, dispatch, rememberForRecovery: () => setRecoveryDraft(draft) };
 }
