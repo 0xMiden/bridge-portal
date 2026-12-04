@@ -9,7 +9,7 @@ import { normalizeMidenAccountHex } from "../../miden-address";
 import { getMidenBlockInfo } from "../../miden-rpc";
 import type { NearSignedAttempt } from "../../near/chain";
 import { NearBroadcastRejected } from "../../near/rpc";
-import { nearInput, nearPair, nearQuoteExpiry, validateNearDeposit, validateNearTxHash, verifyNearQuote } from "./quote";
+import { nearInput, nearPair, nearQuoteExpiry, nearQuoteTimeRemaining, validateNearDeposit, validateNearTxHash, verifyNearQuote } from "./quote";
 import { nearPost, notifyNearDeposit } from "./client";
 import type { NearInput, NearOperation, NearQuoteResponse } from "./schema";
 import { observeNearSource } from "./tracking";
@@ -55,7 +55,7 @@ type WalletRequest<T> = () => Promise<T>;
 
 function assertFundingCurrent(context: SubmissionContext, operation: NearOperation) {
   assertBreadAccount(context);
-  if (nearQuoteExpiry(operation.quote) <= Date.now()) throw new Error("NEAR quote expired. Review a fresh quote.");
+  nearQuoteTimeRemaining(nearQuoteExpiry(operation.quote));
 }
 
 async function requestFunding<T>(context: SubmissionContext, operation: NearOperation, prepareRequest: () => Promise<WalletRequest<T>>) {

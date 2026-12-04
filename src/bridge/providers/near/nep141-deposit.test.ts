@@ -19,11 +19,13 @@ const route = findBridgeRoute("mainnet:near-near-usdc-to-miden-usdcx")!;
 const hash = base58.encode(new Uint8Array(32).fill(42));
 const contract = fixtures.receive.prepared.quoteRequest.originAsset.slice("nep141:".length);
 const storageCost = "1250000000000000000000";
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function deposit(response: "intended" | "different transaction" | "different key" | "oversized response" |
   "oversized typed" | "oversized base64" | "oversized array" | "oversized buffer" |
   "base64" | "array" | "buffer" | "numeric", registered = true) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(quote.timestamp));
   const key = KeyPair.fromRandom("ed25519");
   const signed: Transaction[] = [];
   const broadcasts: SignedTransaction[] = [];

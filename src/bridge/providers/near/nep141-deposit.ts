@@ -8,7 +8,7 @@ import type { BridgeAsset } from "../../core/assets";
 import type { TransferSubmission } from "../../core/submission";
 import { nearChainId } from "../../../wallets/near/network";
 import { nearPermissions, nearSigningAccount, nearSigningMethod } from "../../../wallets/near/wallet";
-import { validateNearDeposit } from "./quote";
+import { nearQuoteExpiredError, nearQuoteExpiry, nearQuoteTimeRemaining, validateNearDeposit } from "./quote";
 import type { NearQuoteResponse } from "./schema";
 
 const gas = 30_000_000_000_000n;
@@ -64,6 +64,21 @@ function verifiedPayment(transaction: Transaction, blockHeight: number, response
   };
 }
 
+async function requestSignature(request: () => Promise<unknown>, expiresAt: number) {
+  const remaining = nearQuoteTimeRemaining(expiresAt);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(nearQuoteExpiredError()), remaining);
+  });
+  try {
+    return await Promise.race([request(), expiry]);
+  } finally {
+    clearTimeout(timer);
+    // The wallet can settle after the deadline but before a delayed timer fires.
+    nearQuoteTimeRemaining(expiresAt);
+  }
+}
+
 export function prepareNep141Deposit(input: TransferSubmission, token: Extract<BridgeAsset, { kind: "nep141" }>, quote: NearQuoteResponse) {
   const { externalWallet: wallet, quote: reviewed } = input;
   if (wallet.family !== "near" || !wallet.provider || reviewed?.kind !== "near") {
@@ -100,7 +115,8 @@ export function prepareNep141Deposit(input: TransferSubmission, token: Extract<B
         // Reown documents Buffer's JSON representation for encoded Borsh transactions.
         const encoded = { type: "Buffer", data: Array.from(transaction.encode()) };
         const batch = method === "near_signTransactions";
-        const result = await provider.request({ method, params: batch ? { transactions: [encoded] } : { transaction: encoded } }, nearChainId);
+        const request = () => provider.request({ method, params: batch ? { transactions: [encoded] } : { transaction: encoded } }, nearChainId);
+        const result = await requestSignature(request, nearQuoteExpiry(quote));
         const response = batch ? z.tuple([z.unknown()]).parse(result)[0] : result;
         return verifiedPayment(transaction, key.block_height, response);
       };

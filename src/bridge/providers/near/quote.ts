@@ -79,6 +79,16 @@ export function nearQuoteExpiry(response: NearQuoteResponse) {
   );
 }
 
+export function nearQuoteExpiredError() {
+  return new Error("NEAR quote expired. Review a fresh quote.");
+}
+
+export function nearQuoteTimeRemaining(expiresAt: number) {
+  const remaining = expiresAt - Date.now();
+  if (remaining <= 0) throw nearQuoteExpiredError();
+  return remaining;
+}
+
 function addressSchemaFor(asset: BridgeAsset) {
   if (isEvmAsset(asset)) return nearEvmAddress;
   if (asset.network === "bitcoin") return bitcoinAddressSchema;

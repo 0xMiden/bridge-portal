@@ -18,14 +18,14 @@ vi.mock("@defuse-protocol/one-click-sdk-typescript", async importOriginal => {
   return { ...actual, verifyQuoteSignature: vi.fn(() => true) };
 });
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 const regularRpc = "https://rpc.mainnet.fastnear.com";
 const archivalRpc = "https://archival-rpc.mainnet.fastnear.com";
 const referenceHeight = 200_000_000;
 const validityPeriod = 86_400;
 
-function setup() {
+function setup(beforeSign?: (request: number) => Promise<void>) {
   const storage = new Map<string, string>();
   vi.stubGlobal("window", { localStorage: {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -52,6 +52,7 @@ function setup() {
     if (method !== "near_signTransactions") throw new Error(`unexpected wallet method ${method}`);
     const tx = Transaction.decode(Uint8Array.from((params as { transactions: { data: number[] }[] }).transactions[0].data));
     signed.push(tx);
+    if (beforeSign) await beforeSign(signed.length);
     const signature = new Signature({ keyType: key.getPublicKey().keyType, data: key.sign(sha256(tx.encode())).signature });
     return [new SignedTransaction({ transaction: tx, signature }).encode()];
   }), on: vi.fn(), removeListener: vi.fn(), session: {
@@ -115,12 +116,55 @@ function setup() {
     onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(),
     activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
   return {
-    chain, effects, firstHash, signed,
+    chain, effects, first, firstHash, signed,
     submit: (quote = first) => submitBridgeTransfer(makeInput(quote), effects),
     second,
     reload: () => { effects.activities = new ActivityStore(activityPersistence); effects.onError.mockClear(); },
   };
 }
+
+it("Releases the NEP-141 account lock at quote expiry", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const firstPrompt = Promise.withResolvers<void>();
+  const resumeFirst = Promise.withResolvers<void>();
+  const test = setup(async request => {
+    if (request !== 1) return;
+    firstPrompt.resolve();
+    await resumeFirst.promise;
+  });
+  const deadline = Date.now() + 60_000;
+  test.first.quote.timeWhenInactive = new Date(deadline).toISOString();
+  const queue = new Map<string, Promise<unknown>>();
+  vi.stubGlobal("navigator", { locks: { request: <T>(name: string, callback: () => Promise<T>) => {
+    const result = (queue.get(name) ?? Promise.resolve()).then(callback);
+    queue.set(name, result.catch(() => undefined));
+    return result;
+  } } });
+
+  const first = test.submit();
+  await firstPrompt.promise;
+  await vi.advanceTimersByTimeAsync(deadline - Date.now());
+  test.second.timestamp = new Date().toISOString();
+  test.second.quoteRequest.deadline = new Date(Date.now() + 300_000).toISOString();
+  test.second.quote.deadline = test.second.quoteRequest.deadline;
+  test.second.quote.timeWhenInactive = test.second.quoteRequest.deadline;
+  const second = test.submit(test.second);
+
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(test.signed, "the fresh quote should reach signing while the first wallet response is pending").toHaveLength(2);
+  } finally {
+    resumeFirst.resolve();
+    await Promise.all([first, second]);
+  }
+
+  const expired = loadStoredActivities().find(activity =>
+    activity.near?.quote.quote.depositAddress === test.first.quote.depositAddress);
+  expect(test.effects.onError).toHaveBeenCalledWith("NEAR quote expired. Review a fresh quote.");
+  expect(expired?.near?.submission).toBe("not_sent");
+  expect(expired?.sourceTxHash).toBeUndefined();
+  expect(test.chain.broadcasts).toBe(1);
+});
 
 it.each([regularRpc, archivalRpc])("saves finality from %s before allowing another deposit", async finalAt => {
   const test = setup();
