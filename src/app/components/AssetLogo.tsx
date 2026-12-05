@@ -2,6 +2,9 @@ import Image from "next/image";
 import type { BridgeAsset, BridgeNetwork } from "../../bridge/core/assets";
 
 const networkLogos = {
+  bitcoin: "/asset-logos/bitcoin.svg",
+  solana: "/asset-logos/sol.svg",
+  near: "/asset-logos/near.svg",
   polygon: "/asset-logos/polygon.svg",
   robinhood: "/asset-logos/robinhood.ico",
   ethereum: "/asset-logos/ethereum.svg", arc: "/asset-logos/arc.png", base: "/asset-logos/base.svg", arbitrum: "/asset-logos/arbitrum.svg", "miden-mainnet": "/asset-logos/miden.svg",

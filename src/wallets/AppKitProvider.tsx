@@ -4,19 +4,25 @@ import { createAppKit } from "@reown/appkit/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { WagmiProvider, cookieToInitialState, type Config } from "wagmi";
+import { nearNamespace, nearWalletMethods } from "./near/network";
 import {
   metadata,
   networks,
   projectId,
   wagmiAdapter,
+  bitcoinAdapter,
+  solanaAdapter,
+  nearAdapter,
 } from "./appkit-config";
 
 // Must run once at module scope, not inside the component.
-createAppKit({
-  adapters: [wagmiAdapter],
+export const appKit = createAppKit({
+  adapters: [wagmiAdapter, bitcoinAdapter, solanaAdapter, nearAdapter],
+  universalProviderConfigOverride: { methods: { [nearNamespace]: nearWalletMethods } },
   networks,
   projectId,
   metadata,
+  defaultAccountTypes: { bip122: "payment" },
   features: { analytics: false },
 });
 
