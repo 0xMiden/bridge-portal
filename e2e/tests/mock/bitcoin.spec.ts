@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { installWallets, respondToWallet, SOURCE_TX, walletRequests, type WalletRequest } from "../../fixtures/wallets";
 import { stubNetwork } from "../../fixtures/mock-network";
-import { connectBitcoinWallet, installBitcoinWallet, selectBitcoinRoute } from "../../fixtures/bitcoin-wallet";
+import { connectBitcoinWallet, installBitcoinWallet, installMetaMaskBitcoinWallet, selectBitcoinRoute } from "../../fixtures/bitcoin-wallet";
 import { browserMidenSdk } from "../../../test/miden-sdk";
 import { createActivity } from "../../../src/app/lib/bridge-presentation";
 import { findBridgeRoute } from "../../../src/bridge/core/routes";
@@ -11,14 +11,16 @@ import fixtures from "../../../test/fixtures/near-bitcoin.json";
 const { receive: { preview, prepared }, send: { preview: sendPreview, prepared: sendPrepared },
   midenBlockHeader: blockHeader } = fixtures;
 
-async function openBitcoinReview(page: Page, mode: "receive" | "send") {
+async function openBitcoinReview(page: Page, mode: "receive" | "send", wallet: "UniSat" | "MetaMask" = "UniSat") {
   const quote = mode === "receive" ? prepared : sendPrepared;
   await installWallets(page, { mainnetAssets: [
     { faucetId: "0x3084d3c389ececd15fda9770d18c8a", amount: "1000000" },
     { faucetId: "0xe69e6ca6e39df1b10c1e5399399feb", amount: "10000" },
   ] });
   await stubNetwork(page);
-  await installBitcoinWallet(page, mode === "receive" ? quote.quoteRequest.refundTo : quote.quoteRequest.recipient);
+  const address = mode === "receive" ? quote.quoteRequest.refundTo : quote.quoteRequest.recipient;
+  if (wallet === "MetaMask") await installMetaMaskBitcoinWallet(page, address);
+  else await installBitcoinWallet(page, address);
   await page.clock.install({ time: new Date(quote.timestamp) });
   await selectBitcoinRoute(page, mode);
   await page.route("**/api/near/quote", route => route.fulfill({ json: mode === "receive" ? preview : sendPreview }));
@@ -31,7 +33,7 @@ async function openBitcoinReview(page: Page, mode: "receive" | "send") {
   await page.goto("/");
   await page.locator('[data-wallet="miden"] .wallet-pill').click();
   await page.getByRole("menuitem", { name: "Connect wallet", exact: true }).click();
-  await connectBitcoinWallet(page);
+  await connectBitcoinWallet(page, wallet === "MetaMask" ? wallet : undefined);
   await page.getByRole("textbox", { name: "Amount", exact: true }).fill("0.001");
   await expect(page.getByRole("button", { name: "Review transfer", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Review transfer", exact: true }).click();
@@ -65,6 +67,41 @@ test("a silent UniSat chain change with the same payment address stops the depos
     .toContainText("Switch your wallet to Bitcoin mainnet");
   expect(await walletRequests(page)).toEqual([]);
 });
+
+for (const outcome of ["approved", "declined"] as const) {
+  test(`MetaMask records the Sats Connect deposit as ${outcome}`, async ({ page }) => {
+    const txid = "ab".repeat(32);
+    const payment = { wallet: "bitcoin", method: "sendTransfer",
+      params: [{ recipients: [{ address: prepared.quote.depositAddress, amount: 100000 }] }] };
+    const review = await openBitcoinReview(page, "receive", "MetaMask");
+    await expect(review).toContainText(prepared.quoteRequest.refundTo);
+    await page.route("**/api/near/status", route => route.fulfill({ json: {
+      correlationId: "metamask-deposit", quoteResponse: prepared, status: "PENDING_DEPOSIT",
+      updatedAt: prepared.timestamp, swapDetails: { originChainTxHashes: [], destinationChainTxHashes: [] },
+    } }));
+    const submitted: { txHash: string }[] = [];
+    await page.route("**/api/near/deposit/submit", route => {
+      submitted.push(route.request().postDataJSON());
+      return route.fulfill({ json: {} });
+    });
+    respondToWallet(page, async request => {
+      expect(request).toEqual(payment);
+      const receipts = await page.evaluate(() => JSON.parse(localStorage.getItem("miden.bridge.ui.activities.v3") ?? "[]"));
+      expect(receipts).toMatchObject([{ near: { submission: "attempted", quote: prepared } }]);
+      return outcome === "approved" ? { result: { txid } } : { error: { code: -32000, message: "Request canceled" } };
+    });
+    await review.getByRole("button", { name: "Confirm in wallet" }).click();
+    await expect(page).toHaveURL(/\/activity\//);
+    if (outcome === "approved") {
+      await expect(page.getByRole("link", { name: "View on mempool.space" })).toHaveAttribute("href", `https://mempool.space/tx/${txid}`);
+      await expect.poll(() => submitted).toMatchObject([{ txHash: txid }]);
+    } else {
+      await expect(page.getByRole("status").filter({ hasText: /^Cancelled in your wallet$/ })).toBeVisible();
+      expect(submitted).toEqual([]);
+    }
+    expect(await walletRequests(page)).toEqual([payment]);
+  });
+}
 
 test("a receipt shows progress saved by another tab without starting an extra status request", async ({ page, context }) => {
   await installWallets(page);

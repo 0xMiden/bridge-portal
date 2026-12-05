@@ -6,6 +6,7 @@ import { hasTransferAccounts, sameExternalAddress } from "../bridge/core/account
 import { isEvmAsset } from "../bridge/core/assets";
 import { externalAsset, type BridgeRoute } from "../bridge/core/routes";
 import type { TransferSubmission } from "../bridge/core/submission";
+import { metaMaskBitcoinPayment, type BitcoinStandardWallet } from "./bitcoin/sats-connect";
 import type { EvmProvider } from "./evm/evm-wallet";
 
 export type BitcoinProvider = Pick<BitcoinConnector, "getAccountAddresses" | "sendTransfer"> & {
@@ -13,21 +14,22 @@ export type BitcoinProvider = Pick<BitcoinConnector, "getAccountAddresses" | "se
   prepareTransfer?: (params: Parameters<BitcoinConnector["sendTransfer"]>[0], reviewedSender: string,
     paymentAccount: BitcoinConnector.AccountAddress) => Promise<() => Promise<string>>;
   type?: string;
-  wallet?: { features?: Readonly<Record<string, unknown>> };
+  wallet?: BitcoinStandardWallet;
   provider?: { session?: { namespaces: Record<string, { methods: string[] }> } };
 };
 
 export const bitcoinPaymentSupportMessage = "Connect a Bitcoin wallet that supports payments.";
 
-export function supportsBitcoinPayments(provider?: BitcoinProvider): provider is BitcoinProvider & Required<Pick<BitcoinProvider, "prepareTransfer">> {
-  if (typeof provider?.prepareTransfer !== "function") return false;
+export function getBitcoinPayment(provider?: BitcoinProvider): BitcoinProvider["prepareTransfer"] {
   // Reown's Wallet Standard connector exposes a sendTransfer stub.
-  if (provider.wallet?.features && "bitcoin:connect" in provider.wallet.features) return false;
+  const wallet = provider?.wallet;
+  if (wallet?.features && "bitcoin:connect" in wallet.features) return metaMaskBitcoinPayment(wallet);
+  if (typeof provider?.prepareTransfer !== "function") return;
   if (provider.type === "WALLET_CONNECT") {
     const methods = provider.provider?.session?.namespaces.bip122?.methods;
-    return Boolean(methods?.includes("getAccountAddresses") && methods.includes("sendTransfer"));
+    if (!methods?.includes("getAccountAddresses") || !methods.includes("sendTransfer")) return;
   }
-  return true;
+  return provider.prepareTransfer.bind(provider);
 }
 
 export type ExternalWallet = { connected: boolean; address: string } & (

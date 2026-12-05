@@ -1,14 +1,14 @@
 import type { TransferSubmission } from "../../core/submission";
-import { bitcoinPaymentSupportMessage, supportsBitcoinPayments } from "../../../wallets/bridge-wallet";
+import { bitcoinPaymentSupportMessage, getBitcoinPayment } from "../../../wallets/bridge-wallet";
 import { bitcoinAddressSchema } from "../../bitcoin/address";
 import type { NearQuoteResponse } from "./schema";
 
 export function prepareBitcoinDeposit(input: TransferSubmission, quote: NearQuoteResponse) {
   const wallet = input.externalWallet;
-  if (wallet.family !== "bitcoin" || !supportsBitcoinPayments(wallet.provider)) {
+  const preparePayment = wallet.family === "bitcoin" ? getBitcoinPayment(wallet.provider) : undefined;
+  if (wallet.family !== "bitcoin" || !preparePayment) {
     throw new Error(bitcoinPaymentSupportMessage);
   }
-  const provider = wallet.provider;
   const recipient = bitcoinAddressSchema.parse(quote.quote.depositAddress);
   const amount = quote.quote.amountIn;
   // Some connectors pass satoshis to the extension as a JavaScript number.
@@ -21,7 +21,7 @@ export function prepareBitcoinDeposit(input: TransferSubmission, quote: NearQuot
     prompt: "Confirm the deposit in your Bitcoin wallet…",
     prepareSend: async () => {
       const paymentAccount = await assertWallet();
-      return provider.prepareTransfer({ recipient, amount }, sender, paymentAccount);
+      return preparePayment({ recipient, amount }, sender, paymentAccount);
     },
   };
 }

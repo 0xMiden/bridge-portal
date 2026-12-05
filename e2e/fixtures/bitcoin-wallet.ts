@@ -42,9 +42,35 @@ export async function installBitcoinWallet(page: Page, address: string) {
   ] }));
 }
 
-export async function connectBitcoinWallet(page: Page) {
+/** MetaMask announces its Bitcoin wallet and exposes Sats Connect through Wallet Standard. */
+export async function installMetaMaskBitcoinWallet(page: Page, address: string) {
+  await page.addInitScript(address => {
+    const account = { address, publicKey: new TextEncoder().encode(address), chains: ["bitcoin:mainnet"] };
+    const wallet = {
+      name: "MetaMask", version: "1.0.0", icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+      chains: account.chains, accounts: [account],
+      features: {
+        "bitcoin:connect": { version: "1.0.0", connect: async () => ({ accounts: [account] }) },
+        "sats-connect:": { provider: {
+          request: async (method: string, params: unknown) => {
+            const envelope = { jsonrpc: "2.0", id: null };
+            if (method === "getInfo") return { ...envelope, result: { methods: ["sendTransfer"] } };
+            const request = { wallet: "bitcoin" as const, method, params: [params] };
+            window.testWallets.requests.push(request);
+            return { ...envelope, ...await window.respondToWallet(request) };
+          },
+        } },
+      },
+    };
+    window.addEventListener("wallet-standard:app-ready", event => {
+      (event as CustomEvent<{ register: (wallet: unknown) => void }>).detail.register(wallet);
+    });
+  }, address);
+}
+
+export async function connectBitcoinWallet(page: Page, name = "Unisat Wallet") {
   await page.locator('[data-wallet="bitcoin"]').getByRole("button", { name: "Connect Bitcoin wallet", exact: true }).click();
-  await page.getByText("Unisat Wallet", { exact: true }).click();
+  await page.getByText(name, { exact: true }).click();
   await expect(page.getByRole("button", { name: "Bitcoin wallet menu" })).toHaveAttribute("data-connected", "true");
 }
 

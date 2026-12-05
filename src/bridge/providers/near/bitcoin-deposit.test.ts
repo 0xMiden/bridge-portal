@@ -299,6 +299,34 @@ it.each(["provider", "topic", "account", "getAccountAddresses", "sendTransfer"])
   expect(test.request).not.toHaveBeenCalled();
 });
 
+it("stops a MetaMask deposit when the payment account changes during the Sats Connect capability check", async () => {
+  const test = setup();
+  let address = test.input.externalAddress;
+  const send = vi.fn();
+  const wallet = {
+    name: "MetaMask",
+    get accounts() { return [{ address, publicKey: new TextEncoder().encode(address) }]; },
+    features: { "bitcoin:connect": {}, "sats-connect:": { provider: {
+      request: async (method: string) => {
+        if (method !== "getInfo") return send(method);
+        address = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+        return { result: { methods: ["sendTransfer"] } };
+      },
+    } } },
+  };
+  const entry = import.meta.resolve("@reown/appkit-adapter-bitcoin");
+  const { WalletStandardConnector } = await import(new URL("../src/connectors/WalletStandardConnector.js", entry).href);
+  const connector = new WalletStandardConnector({ wallet, requestedChains: [] });
+  if (test.input.externalWallet.family !== "bitcoin") throw new Error("Expected Bitcoin wallet");
+  test.input.externalWallet.provider = connector;
+  test.assertAccount.mockImplementation(async () => (await connector.getAccountAddresses())[0]);
+
+  await submitBridgeTransfer(test.input, test.effects);
+  expect(send).not.toHaveBeenCalled();
+  expect(test.effects.onError).toHaveBeenCalledWith("Your Bitcoin payment account changed. Review the transfer again.");
+  expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
+});
+
 it.each([
   { scenario: "a reviewed payment account", path: "m/84'/0'/12'/0/0", version: "6.103.1", pin: 12 },
   { scenario: "a missing derivation path" },

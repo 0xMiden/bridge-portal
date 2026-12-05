@@ -4,7 +4,7 @@ import { useAppKitAccount, useAppKitProvider, useWalletInfo } from "@reown/appki
 import { bitcoin } from "@reown/appkit/networks";
 import { isBitcoinAddress } from "../../bridge/bitcoin/address";
 import { appKit } from "../AppKitProvider";
-import { bitcoinPaymentSupportMessage, supportsBitcoinPayments, type BitcoinProvider } from "../bridge-wallet";
+import { bitcoinPaymentSupportMessage, getBitcoinPayment, type BitcoinProvider } from "../bridge-wallet";
 
 type PaymentAccount = Pick<ReturnType<typeof useAppKitAccount>, "isConnected" | "address" | "caipAddress" | "allAccounts">;
 
@@ -20,7 +20,7 @@ export function useBitcoinWallet(requirePayment: boolean) {
   const { walletInfo: info } = useWalletInfo("bip122");
   const address = account.isConnected ? account.address ?? "" : "";
   const validAccount = typeof provider?.getAccountAddresses === "function" && isMainnetPaymentAccount(account, address);
-  const valid = validAccount && (!requirePayment || supportsBitcoinPayments(provider));
+  const valid = validAccount && (!requirePayment || Boolean(getBitcoinPayment(provider)));
   const warning = !account.isConnected || valid ? "" : validAccount
     ? bitcoinPaymentSupportMessage : "Connect a Bitcoin mainnet payment account.";
 
