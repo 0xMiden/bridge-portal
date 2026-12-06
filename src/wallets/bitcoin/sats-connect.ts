@@ -13,6 +13,13 @@ type SatsProvider = {
 };
 
 const SATS_USER_REJECTION = -32000;
+// The patched Reown connectors throw the same code.
+const BITCOIN_NOT_DISPATCHED = "BITCOIN_NOT_DISPATCHED";
+
+/** True when a send closure's own guard rejected before calling the wallet. */
+export function isBitcoinNotDispatched(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === BITCOIN_NOT_DISPATCHED;
+}
 
 export function metaMaskBitcoinPayment(wallet: BitcoinStandardWallet) {
   if (wallet.name !== "MetaMask") return;
@@ -32,7 +39,7 @@ export function metaMaskBitcoinPayment(wallet: BitcoinStandardWallet) {
 
     function assertSender() {
       if (wallet.accounts?.[0]?.address !== reviewedSender) {
-        throw new Error("Your Bitcoin payment account changed. Review the transfer again.");
+        throw Object.assign(new Error("Your Bitcoin payment account changed. Review the transfer again."), { code: BITCOIN_NOT_DISPATCHED });
       }
     }
     assertSender();

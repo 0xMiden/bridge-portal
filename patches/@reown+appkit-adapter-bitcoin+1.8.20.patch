@@ -114,7 +114,7 @@ diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/
 +            if (this.provider !== provider || !topic || session?.topic !== topic ||
 +                !namespace?.methods?.includes('getAccountAddresses') || !namespace.methods.includes('sendTransfer') ||
 +                !namespace.accounts?.includes(account)) {
-+                throw new Error('Your Bitcoin wallet authorization changed. Review the transfer again.');
++                throw Object.assign(new Error('Your Bitcoin wallet authorization changed. Review the transfer again.'), { code: 'BITCOIN_NOT_DISPATCHED' });
 +            }
 +        };
 +        assertAuthorized();

@@ -327,6 +327,77 @@ it("stops a MetaMask deposit when the payment account changes during the Sats Co
   expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
 });
 
+it.each(["MetaMask", "WalletConnect"] as const)("records a %s guard rejection after preparation as not sent", async name => {
+  const test = setup();
+  const changedSender = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+  const paymentRequest = vi.fn().mockResolvedValue({ result: { txid: "ab".repeat(32) } });
+  let invalidate: () => void;
+  let assertNoPayment = () => expect(paymentRequest).not.toHaveBeenCalled();
+
+  if (name === "MetaMask") {
+    let address = test.input.externalAddress;
+    const wallet = {
+      name: "MetaMask",
+      get accounts() { return [{ address }]; },
+      features: { "bitcoin:connect": {}, "sats-connect:": { provider: { request: async (method: string) =>
+        method === "getInfo" ? { result: { methods: ["sendTransfer"] } } : paymentRequest(method),
+      } } },
+    };
+    const entry = import.meta.resolve("@reown/appkit-adapter-bitcoin");
+    const { WalletStandardConnector } = await import(new URL("../src/connectors/WalletStandardConnector.js", entry).href);
+    if (test.input.externalWallet.family !== "bitcoin") throw new Error("Expected Bitcoin wallet");
+    test.input.externalWallet.provider = new WalletStandardConnector({ wallet, requestedChains: [] });
+    invalidate = () => { address = changedSender; };
+  } else {
+    const connected = await setupWalletConnect();
+    if (test.input.externalWallet.family !== "bitcoin") throw new Error("Expected Bitcoin wallet");
+    test.input.externalWallet.provider = connected.connector;
+    invalidate = () => { connected.provider.session.topic = "replacement-session"; };
+    assertNoPayment = () => expect(connected.request).not.toHaveBeenCalled();
+  }
+  let invalidated = false;
+  test.input.midenWallet.assertAccount = vi.fn(() => {
+    if (!invalidated && loadStoredActivities()[0]?.near?.submission === "attempted") {
+      invalidated = true;
+      invalidate();
+    }
+  });
+
+  await submitBridgeTransfer(test.input, test.effects);
+
+  expect(invalidated).toBe(true);
+  assertNoPayment();
+  expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
+});
+
+it.each(["MetaMask", "WalletConnect"] as const)("keeps a %s transport rejection after dispatch as attempted", async name => {
+  const test = setup();
+  if (test.input.externalWallet.family !== "bitcoin") throw new Error("Expected Bitcoin wallet");
+  let paymentRequest = vi.fn();
+  if (name === "MetaMask") {
+    const wallet = {
+      name: "MetaMask",
+      accounts: [{ address: test.input.externalAddress }],
+      features: { "bitcoin:connect": {}, "sats-connect:": { provider: { request: async (method: string) =>
+        method === "getInfo" ? { result: { methods: ["sendTransfer"] } } : paymentRequest(method),
+      } } },
+    };
+    const entry = import.meta.resolve("@reown/appkit-adapter-bitcoin");
+    const { WalletStandardConnector } = await import(new URL("../src/connectors/WalletStandardConnector.js", entry).href);
+    test.input.externalWallet.provider = new WalletStandardConnector({ wallet, requestedChains: [] });
+  } else {
+    const connected = await setupWalletConnect();
+    test.input.externalWallet.provider = connected.connector;
+    paymentRequest = connected.request;
+  }
+  paymentRequest.mockRejectedValue(new Error("Wallet connection lost"));
+
+  await submitBridgeTransfer(test.input, test.effects);
+
+  expect(paymentRequest).toHaveBeenCalledOnce();
+  expect(loadStoredActivities()[0].near?.submission).toBe("attempted");
+});
+
 it.each([
   { scenario: "a reviewed payment account", path: "m/84'/0'/12'/0/0", version: "6.103.1", pin: 12 },
   { scenario: "a missing derivation path" },

@@ -3,6 +3,7 @@ import { formatUnits } from "viem";
 import { isEvmAsset } from "../../core/assets";
 import type { SubmissionContext } from "../../core/submission";
 import { assertRecipientAccount } from "../../../wallets/bridge-wallet";
+import { isBitcoinNotDispatched } from "../../../wallets/bitcoin/sats-connect";
 import { isUserRejection } from "../../../wallets/errors";
 import { prepareBitcoinDeposit } from "./bitcoin-deposit";
 import { normalizeMidenAccountHex } from "../../miden-address";
@@ -75,7 +76,7 @@ async function requestFunding<T>(context: SubmissionContext, operation: NearOper
     // Only the original wallet request can prove the payment was declined.
     // A lost response or an error while waiting for confirmation stays trackable.
     if (isUserRejection(error)) await context.persist({ near: { ...operation, submission: "declined" } });
-    else if (context.route.source.kind === "nep141") await context.persist({ near: { ...operation, submission: "not_sent" } });
+    else if (context.route.source.kind === "nep141" || isBitcoinNotDispatched(error)) await context.persist({ near: { ...operation, submission: "not_sent" } });
     throw error;
   }
 }
