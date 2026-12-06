@@ -54,7 +54,9 @@ export function nearExpectedAmount(operation: NearOperation, decimals: number) {
 
 function latestEvmCredit({ creditedEvmSource: current }: NearOperation, { creditedEvmSource: incoming }: NearOperation) {
   if (!current || !incoming) return current ?? incoming;
-  return Date.parse(incoming.statusUpdatedAt) > Date.parse(current.statusUpdatedAt) ? incoming : current;
+  const timeDifference = Date.parse(incoming.statusUpdatedAt) - Date.parse(current.statusUpdatedAt);
+  return timeDifference > 0 || (timeDifference === 0 && incoming.hash.toLowerCase() < current.hash.toLowerCase())
+    ? incoming : current;
 }
 
 function mergeNearEvmSource(activity: Activity, patch: Partial<Activity>, current: NearOperation, incoming: NearOperation, stale: boolean) {

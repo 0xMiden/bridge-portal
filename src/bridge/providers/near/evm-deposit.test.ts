@@ -426,6 +426,18 @@ it.each(["newer first", "older first"])("keeps the latest of two conflicting cre
   expect(activity.sourceOriginalTxHash).toBe(nearTxHash);
 });
 
+it.each(["higher hash first", "lower hash first"])("converges equal-time credits across tabs (%s)", async order => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const higher = await observe(provisional, "PROCESSING", [creditedHash], 1);
+  const lower = await observe(provisional, "PROCESSING", [conflictingHash], 1);
+  expect(higher.near?.statusUpdatedAt).toBe(lower.near?.statusUpdatedAt);
+  tab.patch(id, order === "higher hash first" ? higher : lower);
+  peer.patch(id, order === "higher hash first" ? lower : higher);
+  const { activity, href } = await reload();
+  expect(href).toContain(conflictingHash);
+  expect(activity.sourceOriginalTxHash).toBe(nearTxHash);
+});
+
 it.each(["credit first", "finality first"])("prefers finalized chain evidence over a credit (%s)", async order => {
   const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
   const credit = await observe(provisional, "PROCESSING", [creditedHash], 1);
