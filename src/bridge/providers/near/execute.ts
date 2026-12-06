@@ -52,7 +52,7 @@ function assertBreadAccount({ input }: SubmissionContext) {
   input.midenWallet.assertAccount(input.midenAccount);
 }
 
-type WalletRequest<T> = () => Promise<T>;
+type WalletRequest<T> = (assertCurrent: () => void) => Promise<T>;
 
 function assertFundingCurrent(context: SubmissionContext, operation: NearOperation) {
   assertBreadAccount(context);
@@ -60,6 +60,7 @@ function assertFundingCurrent(context: SubmissionContext, operation: NearOperati
 }
 
 async function requestFunding<T>(context: SubmissionContext, operation: NearOperation, prepareRequest: () => Promise<WalletRequest<T>>) {
+  const assertCurrent = () => assertFundingCurrent(context, operation);
   let send: WalletRequest<T>;
   try {
     // Saving the claim can wait behind another tab's storage lock.
@@ -71,7 +72,7 @@ async function requestFunding<T>(context: SubmissionContext, operation: NearOper
       fundingIssue: leatherAccount ? "leather_signing_account" : undefined } });
     throw error;
   }
-  try { return await send(); }
+  try { return await send(assertCurrent); }
   catch (error) {
     // Only the original wallet request can prove the payment was declined.
     // A lost response or an error while waiting for confirmation stays trackable.

@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { submitBridgeTransfer, type TransferSubmission } from "../../../app/lib/bridge-submission";
 import { activityPersistence, activityStorageKey, loadStoredActivities, saveActivities } from "../../../app/lib/bridge-persistence";
@@ -482,6 +483,119 @@ it.each([
     expect(send).not.toHaveBeenCalled();
     expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
   }
+});
+
+async function setupUnisat() {
+  const test = setup();
+  const { ChainController } = await import("@reown/appkit-controllers");
+  const { bitcoin } = await import("@reown/appkit/networks");
+  vi.spyOn(ChainController, "getActiveCaipNetwork").mockReturnValue(bitcoin);
+  const state = { chain: "BITCOIN_MAINNET", address: test.input.externalAddress };
+  const events = new EventEmitter();
+  const sendBitcoin = vi.fn().mockResolvedValue("ab".repeat(32));
+  const wallet = {
+    on: vi.fn(events.on.bind(events)),
+    removeListener: events.removeListener.bind(events),
+    getChain: vi.fn(async () => ({ enum: state.chain })),
+    getAccounts: vi.fn(async () => [state.address]),
+    sendBitcoin,
+  };
+  const entry = import.meta.resolve("@reown/appkit-adapter-bitcoin");
+  const { UnisatConnector } = await import(new URL("../src/connectors/UnisatConnector/index.js", entry).href);
+  if (test.input.externalWallet.family !== "bitcoin") throw new Error("Expected Bitcoin wallet");
+  const connector = new UnisatConnector({ id: "unisat", wallet, requestedChains: [bitcoin] });
+  test.input.externalWallet.provider = connector;
+  const expectListenersRemoved = () => {
+    expect(wallet.on.mock.calls.map(([event]) => event)).toEqual(["accountsChanged", "networkChanged"]);
+    expect(events.eventNames()).toEqual([]);
+  };
+  return { ...test, state, events, wallet, sendBitcoin, connector, expectListenersRemoved };
+}
+
+it("does not dispatch UniSat after the same payment address switches to Fractal during preparation", async () => {
+  const test = await setupUnisat();
+  test.wallet.getAccounts.mockImplementation(async () => {
+    test.state.chain = "FRACTAL_BITCOIN_MAINNET";
+    return [test.state.address];
+  });
+
+  await submitBridgeTransfer(test.input, test.effects);
+
+  expect(test.sendBitcoin).not.toHaveBeenCalled();
+  expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
+  expect(test.effects.onError).toHaveBeenCalledWith("Switch your wallet to Bitcoin mainnet and review the transfer again.");
+  test.expectListenersRemoved();
+});
+
+it("does not dispatch UniSat after the payment account changes following preparation", async () => {
+  const test = await setupUnisat();
+  const prepare = test.connector.prepareTransfer.bind(test.connector);
+  vi.spyOn(test.connector, "prepareTransfer").mockImplementation(async (...args: unknown[]) => {
+    const send = await prepare(...args);
+    test.state.address = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+    return send;
+  });
+
+  await submitBridgeTransfer(test.input, test.effects);
+
+  expect(test.sendBitcoin).not.toHaveBeenCalled();
+  expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
+  test.expectListenersRemoved();
+});
+
+it.each([
+  { change: "account event", during: "getChain", error: /account or network changed/ },
+  { change: "network event", during: "getAccounts", error: /account or network changed/ },
+  { change: "Bread account", during: "getChain", error: /Miden wallet changed/ },
+  { change: "quote expiry", during: "getChain", error: /expired/ },
+  { change: "wallet read failure", during: "getAccounts", error: /Wallet locked/ },
+] as const)("does not dispatch UniSat after a $change during the final $during", async ({ change, during, error }) => {
+  const test = await setupUnisat();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  let breadConnected = true;
+  test.input.midenWallet.assertAccount = () => { if (!breadConnected) throw new Error("Your Miden wallet changed."); };
+  const method = test.wallet[during];
+  const respond = method.getMockImplementation()! as () => Promise<never>;
+  let changedDuringSend = false;
+  method.mockImplementation(async () => {
+    if (!changedDuringSend && test.events.listenerCount("accountsChanged") > 0) {
+      changedDuringSend = true;
+      // The wallet can report a change and still answer this read with the reviewed values.
+      if (change === "account event") test.events.emit("accountsChanged", [test.state.address]);
+      if (change === "network event") test.events.emit("networkChanged", "livenet");
+      if (change === "Bread account") breadConnected = false;
+      if (change === "quote expiry") vi.setSystemTime(Date.now() + 11 * 60_000);
+      // UniSat rejects with plain objects.
+      if (change === "wallet read failure") throw { code: -32603, message: "Wallet locked" };
+    }
+    return respond();
+  });
+
+  await submitBridgeTransfer(test.input, test.effects);
+
+  expect(changedDuringSend).toBe(true);
+  expect(test.sendBitcoin).not.toHaveBeenCalled();
+  expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
+  expect(test.effects.onError).toHaveBeenCalledWith(expect.stringMatching(error));
+  test.expectListenersRemoved();
+});
+
+it.each([
+  { outcome: "accepted", submission: "accepted" },
+  { outcome: "lost", submission: "attempted" },
+  { outcome: "declined", submission: "declined" },
+])("sends one UniSat payment from stable state and records a wallet response that is $outcome", async ({ outcome, submission }) => {
+  const test = await setupUnisat();
+  if (outcome === "lost") test.sendBitcoin.mockRejectedValue(new Error("Wallet connection lost"));
+  if (outcome === "declined") test.sendBitcoin.mockRejectedValue({ code: 4001, message: "User rejected the request." });
+
+  await submitBridgeTransfer(test.input, test.effects);
+
+  expect(test.sendBitcoin).toHaveBeenCalledExactlyOnceWith(test.quote.quote.depositAddress, 100000);
+  const [receipt] = loadStoredActivities();
+  expect(receipt.near?.submission).toBe(submission);
+  expect(receipt.sourceTxHash).toBe(outcome === "accepted" ? "ab".repeat(32) : undefined);
+  test.expectListenersRemoved();
 });
 
 it.each(["storage", "cap", "refund-address", "quote-address", "expired", "disconnected", "account-changed", "account-changed-during-prepare"] as const)("blocks the Bitcoin payment on %s failure", async failure => {

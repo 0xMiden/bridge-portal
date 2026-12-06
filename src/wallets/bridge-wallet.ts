@@ -10,9 +10,10 @@ import { metaMaskBitcoinPayment, type BitcoinStandardWallet } from "./bitcoin/sa
 import type { EvmProvider } from "./evm/evm-wallet";
 
 export type BitcoinProvider = Pick<BitcoinConnector, "getAccountAddresses" | "sendTransfer"> & {
-  /** Bind the reviewed sender before opening the extension's payment prompt. */
+  /** Bind the reviewed sender before opening the extension's payment prompt.
+   * A send that awaits wallet reads must call assertCurrent after the last one, in the same turn as the payment request. */
   prepareTransfer?: (params: Parameters<BitcoinConnector["sendTransfer"]>[0], reviewedSender: string,
-    paymentAccount: BitcoinConnector.AccountAddress) => Promise<() => Promise<string>>;
+    paymentAccount: BitcoinConnector.AccountAddress) => Promise<(assertCurrent: () => void) => Promise<string>>;
   type?: string;
   wallet?: BitcoinStandardWallet;
   provider?: { session?: { namespaces: Record<string, { methods: string[] }> } };
