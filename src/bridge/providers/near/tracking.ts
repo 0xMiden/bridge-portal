@@ -79,6 +79,8 @@ export const nearMonitor: ActivityMonitor = {
       const notification = status.status === "PENDING_DEPOSIT" && operation.status === "PENDING_DEPOSIT" && sourceHash && depositHash &&
         sourceReady && operation.notification === "pending" && retryAt !== null && (retryAt ?? 0) <= Date.now()
         ? await notifyNearDeposit({ ...body, txHash: depositHash }, null, signal) : undefined;
+      const creditedEvmSource = evmDeposit && funded && singleDeposit
+        ? { hash: status.swapDetails.originChainTxHashes[0].hash, statusUpdatedAt: status.updatedAt } : operation.creditedEvmSource;
       const destinationTxHash = status.status === "SUCCESS" ? status.swapDetails.destinationChainTxHashes[0]?.hash : undefined;
       return { warning: source.warning, patch: {
         ...source.patch,
@@ -88,7 +90,7 @@ export const nearMonitor: ActivityMonitor = {
         midenTxId: activity.mode === "receive" ? destinationTxHash : undefined,
         receivedAmount: status.status === "SUCCESS" && status.swapDetails.amountOut !== undefined
           ? formatUnits(BigInt(status.swapDetails.amountOut), pair.destination.decimals) : undefined,
-        near: { ...sourceOperation, ...notification, status: status.status, statusUpdatedAt: status.updatedAt,
+        near: { ...sourceOperation, ...notification, status: status.status, statusUpdatedAt: status.updatedAt, creditedEvmSource,
           originTxHashes: status.swapDetails.originChainTxHashes.map(tx => tx.hash),
           destinationTxHashes: status.swapDetails.destinationChainTxHashes.map(tx => tx.hash),
           submission: !waiting && status.status !== "FAILED" ? "confirmed" : sourceOperation.submission,

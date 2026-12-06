@@ -52,10 +52,16 @@ export function nearExpectedAmount(operation: NearOperation, decimals: number) {
   return formatUnits(BigInt(operation.quote.quote.amountOut), decimals);
 }
 
+function latestEvmCredit({ creditedEvmSource: current }: NearOperation, { creditedEvmSource: incoming }: NearOperation) {
+  if (!current || !incoming) return current ?? incoming;
+  return Date.parse(incoming.statusUpdatedAt) > Date.parse(current.statusUpdatedAt) ? incoming : current;
+}
+
 function mergeNearEvmSource(activity: Activity, patch: Partial<Activity>, current: NearOperation, incoming: NearOperation, stale: boolean) {
   const currentHash = activity.sourceTxHash;
   const original = activity.sourceOriginalTxHash;
   const incomingHash = patch.sourceTxHash ?? incoming.finalizedEvmTxHash;
+  const creditedEvmSource = latestEvmCredit(current, incoming);
   const currentFinal = hasFinalizedNearEvmSource(activity);
   const incomingFinal = sameEvmHash(incomingHash, incoming.finalizedEvmTxHash);
   const sourceFailed = incomingFinal && patch.failureLeg === "source";
@@ -65,22 +71,27 @@ function mergeNearEvmSource(activity: Activity, patch: Partial<Activity>, curren
   const detected = !stale && !original && !patch.sourceOriginalTxHash && !incomingFinal &&
     (incoming.status === "PROCESSING" || incoming.status === "SUCCESS");
   const repriced = current.status !== "FAILED" && incoming.status !== "FAILED" && replacement && followsCurrent;
-  // Bind replacements to the saved payment, even if their provider status is older.
+  // Bind replacements to the saved payment, even if their provider status is older. A credit can break the
+  // replacement chain, and a replayed patch omits unchanged hashes, so finality needs no parent link after one.
   const acceptsHash = !(delivered && sourceFailed) && (!currentHash || !incomingHash || sameEvmHash(currentHash, incomingHash) ||
-    (!currentFinal && (incomingFinal ? replacement || sameEvmHash(incomingHash, original) : repriced || detected)));
+    (!currentFinal && (incomingFinal ? replacement || sameEvmHash(incomingHash, original) || Boolean(creditedEvmSource)
+      : creditedEvmSource ? sameEvmHash(incomingHash, creditedEvmSource.hash) : repriced || detected)));
   const acceptsFinal = incomingFinal && acceptsHash && !currentFinal;
-  const sourceTxHash = acceptsHash ? incomingHash ?? currentHash : currentHash;
+  // A credited deposit outranks provisional hashes, even if its status is older. Only finality outranks the credit.
+  const credited = currentFinal || acceptsFinal ? undefined : creditedEvmSource?.hash;
+  const sourceTxHash = credited ?? (acceptsHash ? incomingHash ?? currentHash : currentHash);
   const changedHash = Boolean(sourceTxHash && !sameEvmHash(sourceTxHash, currentHash));
   const walletHash = !acceptsHash && incoming.submission === "accepted" && incoming.status === "PENDING_DEPOSIT" &&
     !incoming.statusUpdatedAt && !patch.sourceOriginalTxHash ? incomingHash : undefined;
   const finalizedEvmTxHash = currentFinal ? current.finalizedEvmTxHash : acceptsFinal ? incoming.finalizedEvmTxHash : undefined;
   return {
     sourceTxHash,
-    sourceTxAt: changedHash ? patch.sourceTxAt ?? activity.sourceTxAt : activity.sourceTxAt,
+    sourceTxAt: changedHash && sameEvmHash(sourceTxHash, incomingHash) ? patch.sourceTxAt ?? activity.sourceTxAt : activity.sourceTxAt,
     txHash: changedHash && sourceTxHash ? shortAddress(sourceTxHash) : activity.txHash,
     sourceOriginalTxHash: original ?? (acceptsHash ? patch.sourceOriginalTxHash : undefined) ??
       walletHash ?? (changedHash ? currentHash : undefined),
     finalizedEvmTxHash,
+    creditedEvmSource,
     rejectedFailure: sourceFailed && !acceptsFinal && !(currentFinal && acceptsHash && activity.failureLeg === "source"),
     failed: currentFinal ? activity.failureLeg === "source" : acceptsFinal && sourceFailed,
   };
@@ -117,6 +128,7 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     notificationRetryAt: current.notificationRetryAt === null || incoming.notificationRetryAt === null
       ? null : current.notificationRetryAt ?? incoming.notificationRetryAt,
     finalizedEvmTxHash: evm ? evm.finalizedEvmTxHash : observation.finalizedEvmTxHash ?? current.finalizedEvmTxHash,
+    creditedEvmSource: evm?.creditedEvmSource,
     originTxHashes: observation.originTxHashes?.length ? observation.originTxHashes : current.originTxHashes,
     destinationTxHashes: observation.destinationTxHashes?.length ? observation.destinationTxHashes : current.destinationTxHashes,
     refundedAmount: observation.refundedAmount ?? current.refundedAmount,

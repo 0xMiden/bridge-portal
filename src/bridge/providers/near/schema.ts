@@ -70,6 +70,8 @@ export const nearOperationSchema = z.object({
   networkFee: z.string().max(100).optional(),
   statusUpdatedAt: z.iso.datetime().optional(),
   finalizedEvmTxHash: z.string().regex(/^0x[\da-f]{64}$/i).optional(),
+  // The single deposit 1Click named while processing or settling this quote.
+  creditedEvmSource: z.object({ hash: z.string().regex(/^0x[\da-f]{64}$/i), statusUpdatedAt: z.iso.datetime() }).optional(),
   originTxHashes: z.array(txHash).max(32).optional(),
   destinationTxHashes: z.array(txHash).max(32).optional(),
   refundedAmount: z.string().max(100).optional(),
