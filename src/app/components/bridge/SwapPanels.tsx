@@ -139,9 +139,10 @@ function TransferPanel({ side, draft, wallets, quote, onChange }: {
 
 function ExternalBalance({ wallet, symbol }: { wallet: BridgeWallets["external"]; symbol: string }) {
   if (!wallet.connected || !wallet.balance) return null;
-  if (wallet.balance.balance) return <>Available {wallet.balanceText}</>;
+  const label = wallet.family === "bitcoin" ? "Address balance" : "Available";
+  if (wallet.balance.balance) return <>{label} {wallet.balanceText}</>;
   if (wallet.balanceUnavailable) return <>Balance unavailable</>;
-  return <><span aria-hidden="true">Available</span><span className="h-3 w-12 rounded bg-border-strong" role="status"><span className="sr-only">Loading {symbol} balance…</span></span></>;
+  return <><span aria-hidden="true">{label}</span><span className="h-3 w-12 rounded bg-border-strong" role="status"><span className="sr-only">Loading {symbol} balance…</span></span></>;
 }
 
 function MidenBalance({ wallet }: { wallet: BridgeWallets["miden"] }) {

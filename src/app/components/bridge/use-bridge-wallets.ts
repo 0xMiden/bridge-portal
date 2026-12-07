@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAppKit, useAppKitAccount, useAppKitProvider, useWalletInfo } from "@reown/appkit/react";
-import { useEvmBalance, useMidenBalance } from "../../../bridge/BalanceProvider";
+import { useExternalBalance, useMidenBalance } from "../../../bridge/BalanceProvider";
 import { externalAsset, type BridgeRoute } from "../../../bridge/core/routes";
 import { isEvmAsset } from "../../../bridge/core/assets";
 import { evmNetworks } from "../../../config/evm-networks";
@@ -33,29 +33,30 @@ export function useBridgeWallets(route: BridgeRoute) {
   const solanaWallet = useSolanaWallet(route.source.network === "solana");
   const nearWallet = useNearWallet(route.source.network === "near");
   const asset = externalAsset(route);
-  const evmAddress = isConnected && address ? address : "";
+  const evmToken = isEvmAsset(asset) ? asset : undefined;
+  const evmAddress = evmToken && isConnected && address ? address : "";
   const midenAccount = miden.connected ? miden.address : "";
   const midenToken = [route.source, route.destination].find(asset => asset.kind === "miden");
-  const evmToken = isEvmAsset(asset) ? asset : undefined;
   const midenBalance = useMidenBalance(midenAccount, midenToken);
-  const evmBalance = useEvmBalance(evmAddress, evmToken);
-  const evmBalanceLabel = evmBalance.balance
-    ? `${compactTokenAmount(evmBalance.balance.balance)} ${evmBalance.balance.symbol}` : "";
-  const balanceUnavailable = Boolean(evmBalance.error) && !evmBalance.loading;
-  const evmBalanceText = evmAddress ? evmBalanceLabel || (balanceUnavailable ? "Balance unavailable" : "Loading balance…") : "Not connected";
+  const balanceAddress = asset.network === "bitcoin" ? bitcoinWallet.paymentAddress : evmAddress;
+  const balance = useExternalBalance(balanceAddress, asset.network === "bitcoin" ? asset : evmToken);
+  const amount = balance.balance;
+  const balanceLabel = amount
+    ? `${asset.network === "bitcoin" ? amount.balance : compactTokenAmount(amount.balance)} ${amount.symbol}` : "";
+  const balanceUnavailable = Boolean(balance.error) && !balance.loading;
+  const balanceText = balanceAddress ? balanceLabel || (balanceUnavailable ? "Balance unavailable" : "Loading balance…") : "";
 
   function externalWallet() {
-    const balance = { balance: undefined, balanceText: "", balanceUnavailable: false };
     if (asset.network === "near") return {
-      ...nearWallet, ...balance, family: "near" as const, namespace: nearNamespace,
+      ...nearWallet, family: "near" as const, namespace: nearNamespace,
       networkLabel: "NEAR", explorer: nearExplorer,
     };
     if (asset.network === "solana") return {
-      ...solanaWallet, ...balance, family: "solana" as const, namespace: "solana" as const,
+      ...solanaWallet, family: "solana" as const, namespace: "solana" as const,
       networkLabel: "Solana", explorer: solanaExplorer,
     };
     if (asset.network === "bitcoin") return {
-      ...bitcoinWallet, ...balance, family: "bitcoin" as const, namespace: "bip122" as const,
+      ...bitcoinWallet, family: "bitcoin" as const, namespace: "bip122" as const,
       networkLabel: "Bitcoin", explorer: bitcoinExplorer,
     };
     if (!evmToken) throw new Error("Unsupported wallet network.");
@@ -63,7 +64,7 @@ export function useBridgeWallets(route: BridgeRoute) {
       family: "evm" as const, namespace: "eip155" as const, connected: Boolean(evmAddress), address: evmAddress,
       provider: walletProvider, info: walletInfo, network: evmNetworks[evmToken.network],
       networkLabel: evmNetworks[evmToken.network].name, explorer: evmNetworks[evmToken.network].blockExplorers.default,
-      balance: evmBalance, balanceText: evmBalanceText, balanceUnavailable, warning: "",
+      warning: "",
     };
   }
   const external = externalWallet();
@@ -75,7 +76,7 @@ export function useBridgeWallets(route: BridgeRoute) {
   }
 
   return {
-    external,
+    external: { ...external, balance: balanceAddress ? balance : undefined, balanceText, balanceUnavailable },
     accounts: { midenAccount, externalAddress: external.family !== "evm" && !external.valid ? "" : external.address },
     miden: {
       ...miden, address: midenAccount, balance: midenBalance,

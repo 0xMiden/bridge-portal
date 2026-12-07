@@ -4,6 +4,38 @@ import { installBitcoinWallet, connectBitcoinWallet, selectBitcoinRoute } from "
 import { stubNetwork } from "../../fixtures/mock-network";
 import { BridgePage } from "../../pages/bridge-page";
 
+test("Bitcoin address balance follows the connected account and distinguishes zero from a failed read", async ({ page }) => {
+  const initial = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+  const empty = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+  const unavailable = "bc1q530dz4h80kwlzywlhx2qn0k6vdtftd93c499yq";
+  await stubNetwork(page);
+  await installBitcoinWallet(page, initial);
+  await selectBitcoinRoute(page, "receive");
+  await page.route(`https://mempool.space/api/address/${initial}`, route => route.fulfill({ json: {
+    chain_stats: { funded_txo_sum: 2100, spent_txo_sum: 800 },
+    mempool_stats: { funded_txo_sum: 200, spent_txo_sum: 266 },
+  } }));
+  await page.route(`https://mempool.space/api/address/${empty}`, route => route.fulfill({ json: {
+    chain_stats: { funded_txo_sum: 1200, spent_txo_sum: 1200 },
+    mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
+  } }));
+  await page.route(`https://mempool.space/api/address/${unavailable}`, route => route.fulfill({ status: 503, body: "Unavailable" }));
+  await page.goto("/");
+  const balance = page.locator('[data-side="source"] .balance-line');
+  await expect(balance).toBeEmpty();
+  await connectBitcoinWallet(page);
+  await expect(balance).toHaveText("Address balance 0.00001234 BTC");
+  await page.getByRole("button", { name: "Bitcoin wallet menu" }).click();
+  await expect(page.getByRole("menu")).toContainText("0.00001234 BTC");
+  await page.keyboard.press("Escape");
+  await page.evaluate(address => window.testBitcoinWallet.changeAccounts([address]), empty);
+  await expect(balance).toHaveText("Address balance 0 BTC");
+  await page.evaluate(address => window.testBitcoinWallet.changeAccounts([address]), unavailable);
+  await expect(balance).toHaveText("Balance unavailable");
+  await page.evaluate(() => window.testBitcoinWallet.changeAccounts([]));
+  await expect(balance).toBeEmpty();
+});
+
 test("Bitcoin and EVM connections keep separate accounts and disconnect independently", async ({ page }) => {
   await installWallets(page);
   respondToWallet(page, request => {

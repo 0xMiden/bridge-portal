@@ -37,9 +37,7 @@ export async function installBitcoinWallet(page: Page, address: string) {
       listeners.get("accountsChanged")?.forEach(listener => listener(addresses));
     } };
   }, address);
-  await page.route("https://mempool.space/api/address/*/utxo", route => route.fulfill({ json: [
-    { txid: "12".repeat(32), vout: 0, value: 1000000, status: { confirmed: true } },
-  ] }));
+  await stubBitcoinBalance(page);
 }
 
 /** MetaMask announces its Bitcoin wallet and exposes Sats Connect through Wallet Standard. */
@@ -66,6 +64,18 @@ export async function installMetaMaskBitcoinWallet(page: Page, address: string) 
       (event as CustomEvent<{ register: (wallet: unknown) => void }>).detail.register(wallet);
     });
   }, address);
+  await stubBitcoinBalance(page);
+}
+
+async function stubBitcoinBalance(page: Page) {
+  // The connected address can hold less than the wallet's full account, which includes change addresses.
+  await page.route("https://mempool.space/api/address/*", route => route.fulfill({ json: {
+    chain_stats: { funded_txo_sum: 1234, spent_txo_sum: 0 },
+    mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
+  } }));
+  await page.route("https://mempool.space/api/address/*/utxo", route => route.fulfill({ json: [
+    { txid: "12".repeat(32), vout: 0, value: 1234, status: { confirmed: true } },
+  ] }));
 }
 
 export async function connectBitcoinWallet(page: Page, name = "Unisat Wallet") {
