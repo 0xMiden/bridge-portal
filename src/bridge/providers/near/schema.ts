@@ -70,6 +70,10 @@ export const nearOperationSchema = z.object({
   networkFee: z.string().max(100).optional(),
   statusUpdatedAt: z.iso.datetime().optional(),
   finalizedEvmTxHash: z.string().regex(/^0x[\da-f]{64}$/i).optional(),
+  finalizedEvmSourceFailed: z.boolean().optional(),
+  finalizedEvmParentTxHash: z.string().regex(/^0x[\da-f]{64}$/i).optional(),
+  // An RPC-observed same-nonce fee bump can keep the original transaction's nonce identity.
+  verifiedEvmReplacementTxHash: z.string().regex(/^0x[\da-f]{64}$/i).optional(),
   // The single deposit 1Click named while processing or settling this quote.
   creditedEvmSource: z.object({ hash: z.string().regex(/^0x[\da-f]{64}$/i), statusUpdatedAt: z.iso.datetime() }).optional(),
   originTxHashes: z.array(txHash).max(32).optional(),

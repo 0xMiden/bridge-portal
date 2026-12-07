@@ -23,8 +23,12 @@ export function applyActivityPatch(activity: Activity, patch: Partial<Activity>,
   if (patch.near) patch = mergeNearActivityPatch(activity, patch);
   const previous = activityState(activity);
   const observed = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
-  let next = normalizeActivityState({ ...activity, ...observed, updatedAt: observedAt });
-  const settled = previous.status === "complete" || previous.status === "failed" || previous.status === "refunded";
+  const reopenedNear = activity.near?.status === "FAILED" && activity.failureLeg === "source" &&
+    patch.near?.status !== "FAILED" && !patch.near?.finalizedEvmTxHash &&
+    (patch.near?.creditedEvmSource || patch.near?.status === "SUCCESS" || patch.near?.status === "REFUNDED");
+  let next = normalizeActivityState({ ...activity, ...observed,
+    ...(reopenedNear ? { failureLeg: undefined } : {}), updatedAt: observedAt });
+  const settled = !reopenedNear && (previous.status === "complete" || previous.status === "failed" || previous.status === "refunded");
   const incoming = activityState(next);
   const stale = incoming.status !== "failed" && incoming.status !== "complete" && incoming.order < previous.order;
   if (settled || stale) {

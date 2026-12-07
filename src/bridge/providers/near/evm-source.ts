@@ -8,6 +8,10 @@ import { findTransactionReceipt } from "../../evm/transaction-receipt";
 import { recoverSourceTransaction } from "../../evm/source-transaction";
 import { hasFinalizedNearEvmSource } from "./operation";
 
+function sameHash(left?: string, right?: string) {
+  return Boolean(left && right && left.toLowerCase() === right.toLowerCase());
+}
+
 async function isFinalized(client: Pick<PublicClient, "getBlock">, receipt: TransactionReceipt, signal: AbortSignal) {
   try {
     const head = await client.getBlock({ blockTag: "finalized" });
@@ -39,7 +43,12 @@ export async function observeNearEvmSource(activity: Activity, signal: AbortSign
     let replacementTime: number | undefined;
     let originalHash = activity.sourceOriginalTxHash;
     if (!receipt) {
-      const resolved = await recoverSourceTransaction(asset.network, hash, activity.sourceTransaction, signal);
+      // A quote credit may name a separate payment. Its hash cannot inherit the wallet's old nonce identity.
+      const credited = sameHash(operation.creditedEvmSource?.hash, hash);
+      const linked = sameHash(operation.verifiedEvmReplacementTxHash, hash);
+      const savedIdentity = activity.sourceTransaction;
+      const identity = credited && !linked && !sameHash(savedIdentity?.hash, hash) ? undefined : savedIdentity;
+      const resolved = await recoverSourceTransaction(asset.network, hash, identity, signal);
       signal.throwIfAborted();
       patch.sourceTransaction = resolved.transaction;
       warning = resolved.warning;
@@ -53,7 +62,7 @@ export async function observeNearEvmSource(activity: Activity, signal: AbortSign
           patch.sourceOriginalTxHash = originalHash;
           patch.sourceTxHash = hash;
           patch.sourceTxAt = replacementTime;
-          patch.near = { ...operation };
+          patch.near = { ...operation, ...(resolved.reason === "repriced" ? { verifiedEvmReplacementTxHash: hash } : {}) };
         }
         receipt = await findTransactionReceipt(client, hash as Hex);
       }

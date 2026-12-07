@@ -3,7 +3,7 @@ import { decodeFunctionData, erc20Abi, type Hex } from "viem";
 import { submitBridgeTransfer, type TransferSubmission } from "../../../app/lib/bridge-submission";
 import { activityPersistence, loadStoredActivities, saveActivities } from "../../../app/lib/bridge-persistence";
 import { activityDetailFor } from "../../../app/lib/activity-detail-presentation";
-import { ActivityStore } from "../../activity";
+import { ActivityStore, applyActivityPatch } from "../../activity";
 import { observeActivity } from "../../tracking";
 import { findBridgeRoute, reverseBridgeRoute } from "../../core/routes";
 import type { EvmProvider } from "../../../wallets/evm/evm-wallet";
@@ -467,6 +467,198 @@ it("rejects a late fee bump that names the credited hash as its parent", async (
   const { activity, href } = await reload();
   expect(href).toContain(creditedHash);
   expect(activity.sourceOriginalTxHash).toBe(nearTxHash);
+});
+
+it.each(["credit first", "failure first"])("keeps a later quote credit over an unrelated finalized cancellation (%s)", async order => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const credit = await observe(provisional, "PROCESSING", [creditedHash], 2);
+  const transaction = { hash: nearDestinationHash, from: nearReceiveInput.externalAddress,
+    nonce: 7, input: "0x", to: null, value: "0" };
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "cancelled", transaction });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: "success" });
+  const failure = await observe(provisional, "FAILED", [], 1);
+  expect(failure).toMatchObject({ sourceTxHash: conflictingHash, failureLeg: "source",
+    near: { finalizedEvmTxHash: conflictingHash, status: "FAILED" } });
+  if (order === "credit first") {
+    tab.patch(id, credit);
+    peer.patch(id, failure);
+  } else {
+    // The failed observation was committed by another tab before this still-open tab saved its credit.
+    saveActivities([{ ...provisional, ...failure, sourceTxHash: conflictingHash,
+      near: { ...provisional.near!, ...failure.near! } }]);
+    expect(loadStoredActivities()[0]).toMatchObject({ failureLeg: "source",
+      near: { status: "FAILED", finalizedEvmTxHash: conflictingHash } });
+    peer.patch(id, credit);
+  }
+  const { activity, href } = await reload();
+  expect(href).toContain(creditedHash);
+  expect(activity.near?.status).toBe("PROCESSING");
+  expect(activity.failureLeg).toBeUndefined();
+  expect(activity.near?.finalizedEvmSourceFailed).toBeUndefined();
+  expect(activity.near?.finalizedEvmParentTxHash).toBeUndefined();
+  expect(activity.sourceOriginalTxHash).toBe(nearTxHash);
+  expect(nearMonitor.canPoll(activity, false)).toBe(true);
+});
+
+it("keeps a credited deposit as a destination failure after an unrelated EVM cancellation", async () => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const credit = await observe(provisional, "PROCESSING", [creditedHash], 2);
+  const transaction = { hash: nearDestinationHash, from: nearReceiveInput.externalAddress,
+    nonce: 7, input: "0x", to: null, value: "0" };
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "cancelled", transaction });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: "success" });
+  tab.patch(id, await observe(provisional, "FAILED", [], 1));
+  const creditedFailure = await observe({ ...provisional, near: { ...provisional.near!, creditedEvmSource: credit.near!.creditedEvmSource } },
+    "FAILED", [], 3);
+  peer.patch(id, creditedFailure);
+  const { activity, href } = await reload();
+  expect(href).toContain(creditedHash);
+  expect(activity.near?.status).toBe("FAILED");
+  expect(activity.near?.finalizedEvmTxHash).toBeUndefined();
+  expect(activity.near?.finalizedEvmSourceFailed).toBeUndefined();
+  expect(activity.failureLeg).toBe("destination");
+});
+
+it("replays a later credit without a repeated source hash over an unrelated saved failure", async () => {
+  const { provisional, observe, reload } = await setupFeeBump();
+  const credit = await observe({ ...provisional, sourceTxHash: creditedHash }, "PROCESSING", [creditedHash], 2);
+  expect(credit.sourceTxHash).toBeUndefined();
+  const transaction = { hash: nearDestinationHash, from: nearReceiveInput.externalAddress,
+    nonce: 7, input: "0x", to: null, value: "0" };
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "cancelled", transaction });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: "success" });
+  const failure = await observe(provisional, "FAILED", [], 1);
+  saveActivities([{ ...provisional, ...failure, sourceTxHash: conflictingHash,
+    near: { ...provisional.near!, ...failure.near! } }]);
+  saveActivities([applyActivityPatch(loadStoredActivities()[0], credit)]);
+  const { activity, href } = await reload();
+  expect(href).toContain(creditedHash);
+  expect(activity.sourceTxHash).toBe(creditedHash);
+  expect(activity.near?.creditedEvmSource).toMatchObject({ hash: creditedHash });
+  expect(activity.near?.finalizedEvmTxHash).toBeUndefined();
+  expect(activity.failureLeg).toBeUndefined();
+});
+
+it("keeps a finalized failure of the credited EVM payment at the source", async () => {
+  const { id, provisional, tab, observe, reload } = await setupFeeBump();
+  tab.patch(id, await observe(provisional, "PROCESSING", [creditedHash], 2));
+  const credited = (await reload()).activity;
+  rpc.receipt.mockResolvedValueOnce({ ...mined, transactionHash: creditedHash, status: "reverted" });
+  tab.patch(id, await observe(credited, "FAILED", [], 3));
+  const { activity, href } = await reload();
+  expect(href).toContain(creditedHash);
+  expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED",
+    finalizedEvmTxHash: creditedHash, finalizedEvmSourceFailed: true } });
+  expect(activity.near?.submission).not.toBe("confirmed");
+});
+
+it("keeps a credited EVM replacement parent through ActivityStore replay", async () => {
+  const { id, provisional, tab, observe, reload } = await setupFeeBump();
+  tab.patch(id, await observe(provisional, "PROCESSING", [creditedHash], 2));
+  const identity = { hash: creditedHash as Hex, from: nearReceiveInput.externalAddress as Hex, nonce: 7,
+    input: "0x" as Hex, to: null, value: "0" };
+  tab.patch(id, { sourceTransaction: identity });
+  const credited = (await reload()).activity;
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "cancelled", transaction: identity });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: "success" });
+  tab.patch(id, await observe(credited, "FAILED", [], 3));
+  expect(rpc.resolve).toHaveBeenLastCalledWith("ethereum", creditedHash, expect.objectContaining({ hash: creditedHash }), expect.anything());
+  const { activity, href } = await reload();
+  expect(href).toContain(conflictingHash);
+  expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED",
+    finalizedEvmTxHash: conflictingHash, finalizedEvmParentTxHash: creditedHash, finalizedEvmSourceFailed: true } });
+});
+
+it("keeps the original nonce proof for an uncredited EVM fee bump after reorg", async () => {
+  const test = setup();
+  const identity = { hash: nearTxHash, from: test.input.externalAddress, nonce: 7, input: "0x",
+    to: test.quote.quote.depositAddress, value: test.quote.quote.amountIn };
+  rpc.capture.mockResolvedValue(identity);
+  await submitBridgeTransfer(test.input, test.effects);
+  const [walletReceipt] = loadStoredActivities();
+  rpc.resolve.mockResolvedValueOnce({ hash: nearDestinationHash, reason: "repriced", transaction: identity });
+  fetcher.mockResolvedValueOnce(Response.json(nearStatus(test.quote, "KNOWN_DEPOSIT_TX")));
+  test.effects.activities.patch(walletReceipt.id, (await nearMonitor.observe(walletReceipt, new AbortController().signal)).patch);
+  const [bumped] = loadStoredActivities();
+  expect(bumped).toMatchObject({ sourceTxHash: nearDestinationHash,
+    near: { verifiedEvmReplacementTxHash: nearDestinationHash } });
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "cancelled", transaction: identity });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: "success" });
+  fetcher.mockResolvedValueOnce(Response.json(nearStatus(test.quote, "FAILED")));
+  test.effects.activities.patch(walletReceipt.id, (await nearMonitor.observe(bumped, new AbortController().signal)).patch);
+  expect(rpc.resolve).toHaveBeenLastCalledWith("ethereum", nearDestinationHash, expect.objectContaining({ hash: nearTxHash }), expect.anything());
+  expect(loadStoredActivities()[0]).toMatchObject({ sourceTxHash: conflictingHash, sourceOriginalTxHash: nearTxHash,
+    failureLeg: "source", near: { status: "FAILED", finalizedEvmTxHash: conflictingHash } });
+});
+
+it("does not reuse an older nonce identity for a separate credited EVM payment", async () => {
+  const { id, provisional, tab, observe, reload } = await setupFeeBump();
+  tab.patch(id, await observe(provisional, "PROCESSING", [creditedHash], 2));
+  const identity = { hash: nearDestinationHash as Hex, from: nearReceiveInput.externalAddress as Hex,
+    nonce: 7, input: "0x" as Hex, to: null, value: "0" };
+  tab.patch(id, { sourceTransaction: identity });
+  const credited = (await reload()).activity;
+  expect(credited.sourceTransaction).toMatchObject({ hash: nearDestinationHash });
+  expect(credited.near?.creditedEvmSource).toMatchObject({ hash: creditedHash });
+  rpc.resolve.mockResolvedValueOnce({});
+  const resolutionCount = rpc.resolve.mock.calls.length;
+  tab.patch(id, await observe(credited, "FAILED", [], 3));
+  expect(rpc.resolve.mock.calls).toHaveLength(resolutionCount + 1);
+  expect(rpc.resolve).toHaveBeenLastCalledWith("ethereum", creditedHash, undefined, expect.anything());
+  const { activity, href } = await reload();
+  expect(href).toContain(creditedHash);
+  expect(activity.near?.finalizedEvmTxHash).toBeUndefined();
+});
+
+it.each(["SUCCESS", "REFUNDED"] as const)("keeps verified %s after an unrelated finalized EVM failure was saved first", async status => {
+  const { id, provisional, peer, observe, reload } = await setupFeeBump();
+  const result = await observe(provisional, status, status === "SUCCESS" ? [creditedHash, conflictingHash] : [], 2);
+  expect(result.near?.creditedEvmSource).toBeUndefined();
+  const transaction = { hash: nearDestinationHash, from: nearReceiveInput.externalAddress,
+    nonce: 7, input: "0x", to: null, value: "0" };
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "cancelled", transaction });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: "success" });
+  const failure = await observe(provisional, "FAILED", [], 1);
+  saveActivities([{ ...provisional, ...failure, sourceTxHash: conflictingHash,
+    near: { ...provisional.near!, ...failure.near! } }]);
+  expect(loadStoredActivities()[0]).toMatchObject({ failureLeg: "source", near: { status: "FAILED" } });
+  peer.patch(id, result);
+  const { activity } = await reload();
+  expect(activity.near?.status).toBe(status);
+  expect(activity.status).toBe(status === "SUCCESS" ? "complete" : "refunded");
+  expect(activity.failureLeg).toBeUndefined();
+  expect(activity.near?.finalizedEvmTxHash).toBeUndefined();
+  if (status === "SUCCESS") expect(activity.destinationTxHash).toBe(nearDestinationHash);
+});
+
+it("keeps a later real source failure after reopening an unrelated EVM cancellation", async () => {
+  const { id, provisional, peer, observe, reload } = await setupFeeBump();
+  const credit = await observe(provisional, "PROCESSING", [creditedHash], 2);
+  const transaction = { hash: nearDestinationHash, from: nearReceiveInput.externalAddress,
+    nonce: 7, input: "0x", to: null, value: "0" };
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "cancelled", transaction });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: "success" });
+  const unrelated = await observe(provisional, "FAILED", [], 1);
+  saveActivities([{ ...provisional, ...unrelated, sourceTxHash: conflictingHash,
+    near: { ...provisional.near!, ...unrelated.near! } }]);
+  peer.patch(id, credit);
+  const reopened = (await reload()).activity;
+  expect(reopened).toMatchObject({ sourceTxHash: creditedHash, near: { status: "PROCESSING" } });
+  expect(reopened.failureLeg).toBeUndefined();
+  rpc.receipt.mockResolvedValueOnce({ ...mined, transactionHash: creditedHash, status: "reverted" });
+  peer.patch(id, await observe(reopened, "FAILED", [], 3));
+  const { activity, href } = await reload();
+  expect(href).toContain(creditedHash);
+  expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED",
+    finalizedEvmTxHash: creditedHash, finalizedEvmSourceFailed: true } });
+  expect(activity.near?.submission).not.toBe("confirmed");
 });
 
 it.each(["KNOWN_DEPOSIT_TX", "FAILED"] as const)("rechecks an older %s receipt saved as confirmed without chain evidence", async status => {
