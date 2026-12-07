@@ -6,7 +6,7 @@ import { readLockedDeposit, recoveryAbi, recoveryClient, type LockedDeposit } fr
 import { executeRecovery } from "./recovery-execute";
 
 vi.mock("@wagmi/core", () => ({ getAccount: vi.fn(), getWalletClient: vi.fn() }));
-vi.mock("../../../wallets/evm/appkit-config", () => ({ wagmiAdapter: { wagmiConfig: {} } }));
+vi.mock("../../../wallets/appkit-config", () => ({ wagmiAdapter: { wagmiConfig: {} } }));
 vi.mock("../../../wallets/evm/ensure-network", () => ({ ensureEvmNetwork: vi.fn() }));
 vi.mock("./recovery", async importOriginal => ({ ...await importOriginal<typeof import("./recovery")>(),
   readLockedDeposit: vi.fn(), recoveryClient: vi.fn(),

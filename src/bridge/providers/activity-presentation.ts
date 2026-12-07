@@ -46,7 +46,7 @@ export function presentActivity(activity: BridgeActivity): ProviderActivityPrese
     })),
     { consumeNote: direction.consumeNote },
   );
-  progress.canRefresh = progress.live;
+  progress.canRefresh = progress.live || Boolean(details.settlementPending);
   progress.reference = details.reference;
   progress.deliveryWarningAt =
     progress.live && direction.deliveryWarningMs

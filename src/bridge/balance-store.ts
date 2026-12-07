@@ -1,5 +1,6 @@
 import { QueryClient, queryOptions, skipToken } from "@tanstack/react-query";
 import { formatUnits } from "viem";
+import { z } from "zod";
 import type { MidenFiWalletContextState } from "@miden-sdk/miden-wallet-adapter-react";
 import type { EvmAsset, MidenAsset } from "./core/assets";
 import { tokenRegistry } from "../config/token-registry";
@@ -21,6 +22,8 @@ type MidenSession = {
 
 const midenQueryPrefix = ["balances", "miden"] as const;
 const midenAssets = [...tokenRegistry.testnet, ...tokenRegistry.mainnet].map(({ miden }) => miden);
+const bitcoinAddressStats = z.object({ funded_txo_sum: z.int().nonnegative(), spent_txo_sum: z.int().nonnegative() });
+const bitcoinAddressBalance = z.object({ chain_stats: bitcoinAddressStats, mempool_stats: bitcoinAddressStats });
 
 function evmKey(account: string, asset: EvmAsset) {
   return ["balances", asset.network, account.toLowerCase(), asset.kind,
@@ -125,7 +128,7 @@ export class BalanceStore {
   }
 
   evmQuery(account: string, asset: EvmAsset) {
-    return queryOptions({
+    return queryOptions<TokenBalance>({
       queryKey: evmKey(account, asset),
       enabled: Boolean(account),
       staleTime: 30_000,
@@ -148,6 +151,26 @@ export class BalanceStore {
           decimals: asset.decimals,
           symbol: asset.symbol,
         };
+      },
+    });
+  }
+
+  bitcoinQuery(address: string) {
+    return queryOptions<TokenBalance>({
+      queryKey: ["balances", "bitcoin", address],
+      enabled: Boolean(address),
+      staleTime: 30_000,
+      retry: false,
+      queryFn: async ({ signal }): Promise<TokenBalance> => {
+        const response = await fetch(`https://mempool.space/api/address/${encodeURIComponent(address)}`, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+        });
+        if (!response.ok) throw new Error("Unable to fetch balance");
+        const { chain_stats, mempool_stats } = bitcoinAddressBalance.parse(await response.json());
+        const amountRaw = BigInt(chain_stats.funded_txo_sum) - BigInt(chain_stats.spent_txo_sum) +
+          BigInt(mempool_stats.funded_txo_sum) - BigInt(mempool_stats.spent_txo_sum);
+        if (amountRaw < 0n) throw new Error("Invalid Bitcoin address balance");
+        return { amountRaw, balance: formatUnits(amountRaw, 8), decimals: 8, symbol: "BTC" };
       },
     });
   }

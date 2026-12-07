@@ -5,9 +5,9 @@ cross-chain Receive/Send surface.
 
 The app serves both networks at `/`. The network selector remembers the choice
 for the current tab and resets the transfer form and Miden wallet session. New
-tabs default to mainnet. Mainnet supports Agglayer, Circle USDCx, and Epoch routes;
-testnet also retains these providers. `/activity/:id` receipts automatically use their saved
-network, including existing testnet transfers.
+tabs default to mainnet. Mainnet supports Agglayer, Circle USDCx, Epoch and NEAR
+Intents; testnet supports Agglayer, Circle USDCx and Epoch. `/activity/:id` receipts
+automatically use their saved network, including existing testnet transfers.
 
 ## Product model
 
@@ -18,6 +18,38 @@ integration notes live in
 Architecture decisions are recorded under [docs/decisions/](docs/decisions/) —
 e.g. [why we ship single-thread WASM without cross-origin isolation
 (no COOP/COEP)](docs/decisions/wasm-threading-coop-coep.md).
+
+NEAR Intents supports 22 mainnet pairs in both directions. Thirteen connect
+Miden to EVM chains, and one connects Miden wBTC to native Bitcoin. Solana SOL,
+USDC, USDT and xBTC bridge to Miden WSOL, USDCx, USDT and wBTC respectively.
+On NEAR, USDC bridges to Miden USDCx, and USDT, wBTC and ETH bridge to their
+Miden counterparts. Each direction follows its `bridgeIn` or `bridgeOut` setting.
+
+Connect a Solana mainnet wallet to receive withdrawals or fund deposits. SOL
+deposits send the quoted lamports. SPL deposits transfer the quoted token units
+and create the deposit address’s associated token account when needed. The
+source wallet pays transaction fees and any account rent in SOL.
+
+Connect a NEAR mainnet wallet through WalletConnect to receive funds from Bread.
+Depositing from NEAR requires account access and transaction signing. The review
+shows the storage deposit when the NEP-141 contract needs to register the quoted
+deposit account. The portal saves the signed transaction's hash before broadcasting.
+The [Reown AppKit patch](patches/@reown+appkit+1.8.20.patch) exposes its built-in
+universal adapter so NEAR can share the wallet modal.
+
+To deposit BTC, connect a mainnet wallet that supports direct Bitcoin payments
+and approve the quoted satoshi amount. To withdraw wBTC to that account, approve the
+Miden deposit in Bread. The portal saves the receipt before either wallet prompt
+and resumes tracking after reload. Quotes and receipts use the same pinned
+[NEAR Intents asset registry](src/config/near/mainnet.json).
+
+The [Reown Bitcoin adapter patch](patches/@reown+appkit-adapter-bitcoin+1.8.20.patch)
+passes integer satoshis to UniSat, checks the wallet's active chain and keeps
+account-change listeners in sync on connect and disconnect. The Bitcoin browser
+tests cover these behaviors through the [UniSat wallet API](https://docs.unisat.io/developer-support/open-api-documentation/unisat-wallet).
+The patch also reads Leather’s active native SegWit payment address before funding
+and recognizes a payment refusal from Sats Connect. UniSat and OKX compare their
+last sender lookup with the reviewed refund address before opening the payment prompt.
 
 ## Prerequisites
 
@@ -62,6 +94,7 @@ automatically and require no wallet credentials. In brief:
 | Var | Scope | Purpose |
 | --- | --- | --- |
 | `BRIDGE_API_BASE` | server | Proxy target for `/api/bridge/*`. |
+| `NEAR_API_KEY` | server | NEAR 1Click partner credential; never expose it to the client. |
 | `ETHEREUM_RPC_URL` | server | Ethereum mainnet RPC. |
 | `ARC_MAINNET_RPC_URL` | server | Arc mainnet RPC. |
 | `BASE_RPC_URL` | server | Base mainnet RPC. |
@@ -174,11 +207,12 @@ GitHub branch or regenerate metadata. Updating contracts, supported tokens or
 route-disable switches requires a new portal deployment. Upstream wallet-config
 changes do not automatically alter a running portal.
 
-Each transfer saves its original assets and validated bridge configuration in
-its receipt. Recovery uses that context after a deployment changes or removes a
-route; historical deployments are not accumulated in the bundle. The activity
-key is `miden.bridge.ui.activities.v2`; earlier transfers are intentionally not
-migrated. Status APIs accept bounded recovery payloads and validate network,
+Each receipt saves its original assets and validated bridge configuration.
+Circle, Epoch and Agglayer use that context for recovery after a route changes.
+NEAR verifies the signed quote against the pinned pair and continues tracking
+when new transfers are paused. New receipts use `miden.bridge.ui.activities.v3`.
+Existing Circle, Epoch and Agglayer receipts remain readable from `miden.bridge.ui.activities.v2`.
+Status APIs accept bounded recovery payloads and validate network,
 chain, domain and approved service roots. New Circle quote/validation requests
 must match the server's bundled configuration and an enabled direction; a stale
 client is asked to reload and review again. On-chain preflight checks still run

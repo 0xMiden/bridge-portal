@@ -2,7 +2,7 @@
 
 import { getAccount, getWalletClient } from "@wagmi/core";
 import { getAddress, type Address } from "viem";
-import { wagmiAdapter } from "../../../wallets/evm/appkit-config";
+import { wagmiAdapter } from "../../../wallets/appkit-config";
 import { ensureEvmNetwork } from "../../../wallets/evm/ensure-network";
 import type { EvmProvider } from "../../../wallets/evm/evm-wallet";
 import { evmNetworks } from "../../../config/evm-networks";

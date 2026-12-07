@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createActivity } from "../../../app/lib/bridge-presentation";
+import { activityPersistence, loadStoredActivities, saveActivities } from "../../../app/lib/bridge-persistence";
 import { GET as getWithdrawalId } from "../../../app/api/xreserve/withdrawal-id/route";
 import { activityDetailFor } from "../../../app/lib/activity-detail-presentation";
 import { ActivityStore, applyActivityPatch } from "../../activity";
@@ -95,16 +96,22 @@ it("rejects older and conflicting mappings and late finality from a superseded I
     .mockResolvedValueOnce(lookup(secondId, 3))
     .mockResolvedValueOnce(Response.json({ status: "created" }));
   vi.stubGlobal("fetch", fetchMock);
-  let saved = [withdrawal];
-  const persistence = { read: () => structuredClone(saved), write: (rows: Activity[]) => { saved = structuredClone(rows); } };
-  const slowTab = new ActivityStore(persistence);
-  const otherTab = new ActivityStore(persistence);
-  slowTab.sync();
-  otherTab.sync();
+  const storage = new Map<string, string>();
+  vi.stubGlobal("window", { localStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } });
+  saveActivities([withdrawal]);
+  const slowTab = new ActivityStore(activityPersistence);
+  const otherTab = new ActivityStore(activityPersistence);
+  await slowTab.sync();
+  await otherTab.sync();
   const late = await observe(withdrawal);
   otherTab.patch(withdrawal.id, (await observe(withdrawal))!.patch);
+  await otherTab.sync();
   slowTab.patch(withdrawal.id, late!.patch);
-  let [current] = saved;
+  await slowTab.sync();
+  let [current] = loadStoredActivities();
   for (let i = 0; i < 3; i++) current = await refresh(current);
   expect(fetchMock).toHaveBeenCalledTimes(8);
   expect(current.xreserveWithdrawal).toEqual({ id: secondId, revision: 3, status: "verified" });

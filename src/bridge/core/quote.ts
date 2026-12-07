@@ -1,13 +1,12 @@
 import type { BridgeConfig } from "../../config/bridge-config";
 import type { BridgeRoute } from "./routes";
+import type { TransferAccounts } from "./accounts";
 import type { CctpQuote } from "../providers/xreserve/cctp-quote";
 import type { WithdrawalQuote } from "../providers/xreserve/withdrawal-quote";
 
-export type QuoteRequest = {
+export type QuoteRequest = TransferAccounts & {
   route: BridgeRoute;
   amount: string;
-  midenAccount: string;
-  evmAddress: string;
 };
 
 /** Review deadlines and provider authorizations have different validity rules. */
@@ -18,9 +17,17 @@ export type QuoteValidity =
 /** Decimal amounts. Fees are added in the source token or deducted from the destination payout. */
 export type QuoteResult = {
   received: string;
+  minimumReceived?: string;
+  estimatedSeconds?: number;
   fee?: string;
   validity: QuoteValidity;
 } & (
+  | {
+      kind: "near";
+      /** Extra NEAR paid to register the signed deposit account on the token contract, in yoctoNEAR. */
+      storageDeposit?: string;
+      authorization: import("../providers/near/schema").NearQuoteResponse;
+    }
   | {
       kind: "epoch";
     }

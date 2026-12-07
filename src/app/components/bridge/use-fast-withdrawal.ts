@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAddress } from "viem";
+import { isEvmAsset } from "../../../bridge/core/assets";
 import type { BridgeRoute } from "../../../bridge/core/routes";
 import { configuredRecoveryLock, readEpochHealth, readLockedDeposit, recoveryLockKey, type LockedDeposit, type RecoveryLock } from "../../../bridge/providers/epoch/recovery";
 import { executeRecovery } from "../../../bridge/providers/epoch/recovery-execute";
@@ -10,9 +11,10 @@ import type { BridgeWallets } from "./use-bridge-wallets";
 
 /** Check the source lock before a new Fast deposit. */
 export function useFastWithdrawal(route: BridgeRoute, wallets: BridgeWallets) {
-  const asset = route.provider === "epoch" && route.source.kind !== "miden" ? route.source : undefined;
-  const sponsor = wallets.accounts.evmAddress ? getAddress(wallets.accounts.evmAddress) : undefined;
-  const enabled = Boolean(asset && sponsor);
+  const asset = route.provider === "epoch" && isEvmAsset(route.source) ? route.source : undefined;
+  const wallet = wallets.external.family === "evm" ? wallets.external : undefined;
+  const sponsor = asset && wallet?.address ? getAddress(wallet.address) : undefined;
+  const enabled = Boolean(sponsor);
   const environment = route.recovery.environment;
   const queryClient = useQueryClient();
   const lockSelection = useLockNetworkSelection();
@@ -50,8 +52,8 @@ export function useFastWithdrawal(route: BridgeRoute, wallets: BridgeWallets) {
     setPending(true);
     const unlock = lockSelection();
     try {
-      if (!sponsor || !wallets.evm.provider || !query.data) throw new Error("Connect the source wallet first.");
-      await executeRecovery(query.data, "cancel", sponsor, wallets.evm.provider);
+      if (!sponsor || !wallet?.provider || !query.data) throw new Error("Connect the source wallet first.");
+      await executeRecovery(query.data, "cancel", sponsor, wallet.provider);
       return true;
     } catch (cause) {
       setCancelError({ key: cancellationKey, message: errorMessage(cause) });

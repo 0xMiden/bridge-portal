@@ -26,14 +26,17 @@ export function activityDetailFor(activity: Activity) {
     receipt: {
       activity: receiptActivity,
       receivedAmount: quote.expectedReceived,
+      refund: details.refund,
       networkFee: quote.networkFee,
       sepoliaGasUnits: quote.fees.sepoliaGasUnits,
       fee:
         details.fee === undefined
           ? { label: quote.fees.label, value: quote.bridgeFee }
           : providerFee(quote.fees, details.fee, activity.asset, quote.asset),
-      receivedLabel: quote.fees.estimated && (!complete || !activity.receivedAmount)
-        ? "Estimated received" : complete ? "Received" : "Expected",
+      receivedLabel: presentation.status === "refunded"
+        ? (activity.mode === "send" ? "Destination delivery" : "Miden delivery")
+        : quote.fees.estimated && (!complete || !activity.receivedAmount)
+          ? "Estimated received" : complete ? "Received" : "Expected",
       tracked: !untracked,
       sourceLink: sourceExplorer(receiptActivity),
       destinationLink: destinationExplorer(receiptActivity),

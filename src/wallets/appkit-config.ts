@@ -1,16 +1,24 @@
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
-import { sepolia, baseSepolia, arbitrumSepolia, mainnet, base, arbitrum, polygon, robinhood } from "@reown/appkit/networks";
+import { UniversalAdapter } from "@reown/appkit";
+import { nearMainnet, nearNamespace } from "./near/network";
+import { BitcoinAdapter } from "@reown/appkit-adapter-bitcoin";
+import { SolanaAdapter } from "@reown/appkit-adapter-solana";
+import { sepolia, baseSepolia, arbitrumSepolia, mainnet, base, arbitrum, polygon, robinhood, bitcoin, solana } from "@reown/appkit/networks";
 import type { AppKitNetwork } from "@reown/appkit/networks";
-import { arcTestnet, arcMainnet } from "../../config/arc";
-import { evmReadTransport } from "../../bridge/evm/transport";
-import { SITE_DESCRIPTION, SITE_NAME } from "../../config/site";
+import { arcTestnet, arcMainnet } from "../config/arc";
+import { evmReadTransport } from "../bridge/evm/transport";
+import { SITE_DESCRIPTION, SITE_NAME } from "../config/site";
 
 export const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID!;
 
-export const networks: [AppKitNetwork, ...AppKitNetwork[]] = [sepolia, arcTestnet, baseSepolia, arbitrumSepolia, mainnet, arcMainnet, base, arbitrum, polygon, robinhood];
+const evmNetworks: [AppKitNetwork, ...AppKitNetwork[]] = [sepolia, arcTestnet, baseSepolia, arbitrumSepolia, mainnet, arcMainnet, base, arbitrum, polygon, robinhood];
+export const networks: [AppKitNetwork, ...AppKitNetwork[]] = [...evmNetworks, bitcoin, solana, nearMainnet];
+export const nearAdapter = new UniversalAdapter({ namespace: nearNamespace, networks: [nearMainnet], adapterType: "universal" });
+export const bitcoinAdapter = new BitcoinAdapter({ projectId });
+export const solanaAdapter = new SolanaAdapter();
 
 export const wagmiAdapter = new WagmiAdapter({
-  networks,
+  networks: evmNetworks,
   projectId,
   ssr: true,
   transports: {

@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActivity } from "./bridge-presentation";
 import { activityRoute, findBridgeRoute, routesForEnvironment } from "../../bridge/core/routes";
 import { currentBridgeConfig } from "../../config/bridge-config";
+import bitcoinQuotes from "../../../test/fixtures/near-bitcoin.json";
+import solanaQuotes from "../../../test/fixtures/near-solana.json";
+import nearMainnetQuotes from "../../../test/fixtures/near-mainnet-usdc.json";
+import { nearQuoteSchema } from "../../bridge/providers/near/schema";
 import {
   activityPersistence, activityStorageKey, loadStoredActivities, loadStoredMode, loadStoredRoute, loadStoredRouteId,
   saveActivities, saveStoredMode, saveStoredRoute,
@@ -13,6 +17,7 @@ const activity = createActivity(findBridgeRoute("agglayer-eth-to-sepolia")!, "1"
   agglayerExitHashes: [`0x${"ab".repeat(32)}`],
 });
 let storage: Map<string, string>;
+const existingProviderStorageKey = "miden.bridge.ui.activities.v2";
 let store: ActivityStore;
 beforeEach(() => {
   storage = new Map();
@@ -45,6 +50,7 @@ it("recovers receipts from an earlier release and keeps both networks separate",
   historical.recovery.derived.eth.faucetId = "0x179f749ee2329e317d96fe3ed5aaf9";
   historical.source = { ...historical.source, kind: "miden", network: "miden-mainnet", faucetId: historical.recovery.derived.eth.faucetId };
   const mainnet = createActivity(historical, "0.01", { id: "mainnet-transfer" });
+  expect(mainnet.routeSnapshot!.recovery.near).toBeUndefined();
   saveActivities([activity, mainnet]);
   store.sync();
   store.patch(mainnet.id, { status: "complete", claimTxHash: "0xclaim", agglayerExitHashes: [`0x${"ab".repeat(32)}`] });
@@ -69,6 +75,19 @@ it("ignores old history and malformed receipts without guessing a deployment", (
 it.each([null, "", "null", "{}"])("returns no receipts for absent or non-array data: %s", raw => {
   if (raw !== null) storage.set(activityStorageKey, raw);
   expect(loadStoredActivities()).toEqual([]);
+});
+
+it("restores a final NEP-141 source failure without dropping its hash-bound evidence", () => {
+  const route = findBridgeRoute("mainnet:near-near-usdc-to-miden-usdcx")!;
+  const quote = nearQuoteSchema.parse(nearMainnetQuotes.receive.prepared);
+  const hash = "3qbR1eZRqXUWroWKKYhbDmR3FfqTHfqSU8zZSxtANzYh";
+  const receipt = createActivity(route, "20", { sourceTxHash: hash, failureLeg: "source",
+    near: { quote, submission: "attempted", status: "FAILED", notification: "pending" } });
+  Object.assign(receipt.near!, { sourceOutcome: { hash, status: "failed" } });
+  saveActivities([receipt]);
+  const [restored] = loadStoredActivities();
+  expect(restored).toMatchObject({ sourceTxHash: hash, failureLeg: "source",
+    near: { status: "FAILED", sourceOutcome: { hash, status: "failed" } } });
 });
 
 describe("route preferences", () => {
@@ -133,6 +152,94 @@ it("persists and patches receipt progress without losing acknowledged transactio
   expect(loadStoredActivities()).toMatchObject([
     { id: activity.id, status: "complete", destinationTxHash: "0xarrival", destinationTxAt: 1_700_000_100_000, updatedAt: 1_700_000_100_000 }, { id: other.id, status: other.status },
   ]);
+});
+
+function bitcoinFundingAttempt() {
+  const route = findBridgeRoute("mainnet:near-bitcoin-btc-to-miden-wbtc")!;
+  return createActivity(route, "0.001", { id: "funding", near: {
+    quote: nearQuoteSchema.parse(bitcoinQuotes.receive.prepared), submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending",
+  } });
+}
+
+it("keeps NEAR funding and tracking independent of unreadable history from other providers", async () => {
+  const receipt = bitcoinFundingAttempt();
+  receipt.sourceTxHash = "ab".repeat(32);
+  receipt.near!.submission = "accepted";
+  saveActivities([receipt]);
+  storage.set(existingProviderStorageKey, "{broken");
+  expect(await store.sync("new-funding-id")).toBe(true);
+  expect(store.get(receipt.id)?.activity.sourceTxHash).toBe(receipt.sourceTxHash);
+  store.patch(receipt.id, { near: { ...receipt.near!, status: "PROCESSING" } });
+  const reopened = new ActivityStore(activityPersistence);
+  expect(await reopened.sync("new-funding-id")).toBe(true);
+  expect(reopened.get(receipt.id)).toMatchObject({ activity: { sourceTxHash: receipt.sourceTxHash, near: { status: "PROCESSING" } } });
+  expect(reopened.get(receipt.id)?.unsavedChanges).toBeUndefined();
+  expect(storage.get(existingProviderStorageKey)).toBe("{broken");
+  storage.set(existingProviderStorageKey, "[]");
+  expect(await reopened.sync()).toBe(true);
+});
+
+it("retains the original Solana signature when receipt identity differs only by case", async () => {
+  const route = findBridgeRoute("mainnet:near-solana-usdc-to-miden-usdcx")!;
+  const walletSignature = `${"2".repeat(87)}A`;
+  const observedSignature = `${"2".repeat(87)}a`;
+  const near = {
+    quote: nearQuoteSchema.parse(solanaQuotes.receive.prepared),
+    submission: "accepted", status: "PENDING_DEPOSIT", notification: "sent",
+  } as const;
+  const receipt = createActivity(route, "20", { id: "solana-funding", sourceTxHash: walletSignature, near });
+  saveActivities([receipt]);
+  expect(await store.sync()).toBe(true);
+
+  store.patch(receipt.id, { sourceTxHash: observedSignature, near: { ...near, status: "PROCESSING" } });
+  const reopened = new ActivityStore(activityPersistence);
+  expect(await reopened.sync()).toBe(true);
+  expect(reopened.get(receipt.id)?.activity).toMatchObject({
+    sourceTxHash: observedSignature, sourceOriginalTxHash: walletSignature,
+  });
+});
+
+it("keeps an acknowledged funding attempt when another tab is midway through a history update", async () => {
+  const deposit = bitcoinFundingAttempt();
+  const funding = new ActivityStore(activityPersistence);
+  let tail = Promise.resolve();
+  vi.stubGlobal("navigator", { locks: { request: (_name: string, callback: () => void) => {
+    tail = tail.then(callback);
+    return tail;
+  } } });
+  saveActivities([activity]);
+  await store.sync();
+  await funding.sync();
+  // Start the funding write after the monitor has read the old history.
+  vi.spyOn(window.localStorage, "getItem").mockImplementationOnce(key => {
+    const beforeFunding = storage.get(key) ?? null;
+    funding.record(deposit);
+    return beforeFunding;
+  });
+  store.patch(activity.id, { destinationTxHash: "0xarrival" });
+  await store.sync();
+  await funding.sync();
+  const reopened = new ActivityStore(activityPersistence);
+  await reopened.sync();
+  expect(reopened.get(deposit.id)?.activity.near?.submission).toBe("attempted");
+  expect(reopened.get(activity.id)?.activity.destinationTxHash).toBe("0xarrival");
+});
+
+it("keeps the funding claim when a tab running the deployed portal updates other providers", async () => {
+  storage.set(existingProviderStorageKey, JSON.stringify([activity]));
+  store.sync();
+  store.patch(activity.id, { midenTxId: "0xmiden" });
+  const { activity: deposit } = await store.record(bitcoinFundingAttempt());
+  expect(store.get(deposit.id)?.unsavedChanges).toBeUndefined();
+  // The prior release drops unknown providers on its next write, even when it
+  // reads after the funding tab commits. It can still report new and late transfers.
+  const completed = { ...activity, status: "complete", destinationTxHash: "0xarrival", updatedAt: Date.now() + 1000 };
+  storage.set(existingProviderStorageKey, JSON.stringify([completed, { ...activity, id: "old-tab-deposit" }]));
+  const reopened = new ActivityStore(activityPersistence);
+  reopened.sync();
+  expect(reopened.get(deposit.id)?.activity.near?.submission).toBe("attempted");
+  expect(reopened.get(activity.id)?.activity).toMatchObject({ status: "complete", midenTxId: "0xmiden", destinationTxHash: "0xarrival" });
+  expect(reopened.get("old-tab-deposit")).toBeDefined();
 });
 
 it.each([false, true])("keeps history newest first through late updates and reconciliation (storage unavailable: %s)", unavailable => {

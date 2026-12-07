@@ -5,7 +5,7 @@ import type { BridgeConfig } from "../../../config/bridge-config";
 import type { BridgeEnvironment } from "../../../config/environment";
 import { tokenRegistry } from "../../../config/token-registry";
 import { evmNetworks } from "../../../config/evm-networks";
-import { assetKey, type EvmAsset } from "../../core/assets";
+import { assetKey, isEvmAsset, type EvmAsset } from "../../core/assets";
 import type { Activity } from "../../core/models";
 import { evmReadTransport } from "../../evm/transport";
 
@@ -70,7 +70,7 @@ function recordedLock(activity: Activity, environment: BridgeEnvironment, sponso
   const asset = activity.routeSnapshot?.source;
   if (activity.provider !== "epoch" || activity.mode !== "receive" || activity.environment !== environment ||
       typeof activity.epochSponsor !== "string" || activity.epochSponsor.toLowerCase() !== sponsor.toLowerCase() ||
-      !asset || asset.kind === "miden") return;
+      !isEvmAsset(asset)) return;
   const compact = activity.epochCompactAddress;
   const depositId = activity.epochDepositId;
   if (typeof compact !== "string" || !isAddress(compact, { strict: false }) || compact === zeroAddress ||

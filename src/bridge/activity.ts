@@ -2,6 +2,7 @@ import type { Activity, BridgeActivity } from "./core/models";
 import { directionFor } from "./providers/registry";
 import { activityStartedAt, stampLegTimes } from "./core/rules";
 import { shortAddress } from "../wallets/identity";
+import { mergeNearActivityPatch } from "./providers/near/operation";
 
 /** One interpretation for storage, polling, history and receipts. */
 export function activityState(activity: BridgeActivity) {
@@ -18,29 +19,36 @@ export function normalizeActivityState<T extends BridgeActivity>(activity: T): T
 }
 
 /** Merge observations without allowing stale polls to regress a terminal transfer. */
-export function applyActivityPatch(activity: Activity, patch: Partial<Activity>): Activity {
+export function applyActivityPatch(activity: Activity, patch: Partial<Activity>, observedAt = Date.now()): Activity {
+  if (patch.near) patch = mergeNearActivityPatch(activity, patch);
   const direction = directionFor(activity);
   const observed = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
-  const merged = { ...activity, ...observed, updatedAt: Date.now() };
+  const merged = { ...activity, ...observed, updatedAt: observedAt };
   const progress = direction.reconcileProgress?.(activity, patch);
-  if (progress) return stampLegTimes(normalizeActivityState({ ...merged, ...progress }));
+  if (progress) return stampLegTimes(normalizeActivityState({ ...merged, ...progress }), observedAt);
   const previous = activityState(activity);
-  let next = normalizeActivityState(merged);
-  const settled = previous.status === "complete" || previous.status === "failed";
+  // The NEAR merger alone decides when newer evidence reopens a failed receipt.
+  const reopenedNear = activity.near?.status === "FAILED" && patch.near && patch.near.status !== "FAILED";
+  let next = normalizeActivityState(reopenedNear ? { ...merged, failureLeg: undefined } : merged);
+  const settled = !reopenedNear && (previous.status === "complete" || previous.status === "failed" || previous.status === "refunded");
   const incoming = activityState(next);
-  const stale = incoming.status !== "failed" && incoming.status !== "complete" && incoming.order < previous.order;
+  const stale = !reopenedNear && incoming.status !== "failed" && incoming.status !== "complete" && incoming.order < previous.order;
   if (settled || stale) {
     // Preserve the current phase while accepting late identifiers and other metadata.
     const phase = Object.fromEntries(direction.phaseFields.map((key) => [key, activity[key]]));
     next = { ...next, ...phase, status: previous.status, eta: activity.eta };
   }
-  return stampLegTimes(next);
+  return stampLegTimes(next, observedAt);
 }
 
 export interface ActivityPersistence {
-  read(): Activity[];
-  write(activities: Activity[]): void;
-  withWriteLock?(transaction: () => void): void;
+  read(): {
+    activities: Activity[];
+    complete: boolean;
+    canFund(id: string, nearAccount?: string): boolean;
+    write(changes: Activity[]): void;
+  };
+  withWriteLock(commit: () => boolean): boolean | Promise<boolean>;
 }
 
 export type ActivityReceipt = {
@@ -53,6 +61,16 @@ type ActivitySnapshot = {
   ready: boolean;
   receipts: readonly ActivityReceipt[];
 };
+
+// Optional fields are omitted on disk. Compare receipt data the same way after a reload.
+function sameReceiptValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  return Object.keys(left).every(key => sameReceiptValue(left[key], right[key])) &&
+    Object.keys(right).every(key => Object.hasOwn(left, key) || right[key] === undefined);
+}
 
 /** App-scoped activity state shared by submission, monitoring and rendering. */
 export class ActivityStore {
@@ -72,37 +90,45 @@ export class ActivityStore {
     return this.snapshot.receipts.find(receipt => receipt.activity.id === id);
   }
 
-  record(activity: Activity): Activity {
-    return this.update(normalizeActivityState({
+  /** Publish immediately and report this receipt's durability after the write lock releases. */
+  async record(activity: Activity): Promise<ActivityReceipt> {
+    await this.update(normalizeActivityState({
       ...activity,
       ...(activity.sourceTxHash ? { txHash: shortAddress(activity.sourceTxHash) } : {}),
     }));
+    return this.get(activity.id)!;
   }
 
   patch(id: string, patch: Partial<Activity>): Activity | undefined {
     const receipt = this.get(id);
     if (!receipt) return;
-    return this.update(applyActivityPatch(receipt.activity, {
+    this.update(applyActivityPatch(receipt.activity, {
       ...patch,
       ...(patch.sourceTxHash ? { txHash: shortAddress(patch.sourceTxHash) } : {}),
     }));
+    return this.get(id)?.activity;
   }
 
   /** Restore history and replay only unsaved changes onto the latest durable rows. */
-  sync = () => {
-    if (this.persistence.withWriteLock && this.snapshot.receipts.some(receipt => receipt.unsavedChanges)) {
-      return this.persistence.withWriteLock(this.syncStored);
-    }
-    this.syncStored();
+  sync = (fundingId?: string, nearAccount?: string): boolean | Promise<boolean> => {
+    if (!fundingId && !this.snapshot.receipts.some(receipt => receipt.unsavedChanges)) return this.reconcile();
+    // Writers and funding checks must see the previous writer's committed history.
+    return this.persistence.withWriteLock(() => this.reconcile(fundingId, nearAccount));
   };
 
-  private syncStored = () => {
+  private reconcile(fundingId?: string, nearAccount?: string): boolean {
     let receipts = this.snapshot.receipts;
+    let saved = true;
     try {
-      const stored = new Map(this.persistence.read().map(activity => [activity.id, { activity }]));
+      const history = this.persistence.read();
+      saved = fundingId ? history.canFund(fundingId, nearAccount) : history.complete;
+      const stored = new Map(history.activities.map(activity => [activity.id, { activity }]));
       const pending: ActivityReceipt[] = [];
       for (const receipt of receipts) {
-        if (!receipt.unsavedChanges) continue;
+        if (!receipt.unsavedChanges) {
+          if (!history.complete && !stored.has(receipt.activity.id)) stored.set(receipt.activity.id, receipt);
+          continue;
+        }
         const remote = stored.get(receipt.activity.id);
         stored.delete(receipt.activity.id);
         pending.push({
@@ -115,30 +141,34 @@ export class ActivityStore {
         activityStartedAt(b.activity) - activityStartedAt(a.activity),
       );
       if (pending.length) {
-        this.persistence.write(receipts.map(receipt => receipt.activity));
+        history.write(pending.map(receipt => receipt.activity));
         receipts = receipts.map(({ activity }) => ({ activity }));
       }
     } catch {
       // Failed reads leave durable history untouched. Failed writes retain the
       // merged receipts and their changes for the next retry.
+      saved = false;
     }
     this.publish({ ready: true, receipts });
-  };
+    return saved;
+  }
 
-  private update(activity: Activity): Activity {
+  private update(activity: Activity): boolean | Promise<boolean> {
     const current = this.get(activity.id);
     // Capture effective changes after the domain merger rejects stale phases.
     const changed = Object.fromEntries(Object.entries(activity).filter(([key, value]) =>
-      value !== undefined && value !== current?.activity[key as keyof Activity],
+      key !== "updatedAt" && value !== undefined && !sameReceiptValue(value, current?.activity[key as keyof Activity]),
     ));
-    const receipt = { activity, unsavedChanges: { ...current?.unsavedChanges, ...changed } };
+    if (current && !Object.keys(changed).length) {
+      return current.unsavedChanges ? this.sync() : true;
+    }
+    const receipt = { activity, unsavedChanges: { ...current?.unsavedChanges, ...changed, updatedAt: activity.updatedAt } };
     const receipts = current
       ? this.snapshot.receipts.map(item => item.activity.id === activity.id ? receipt : item)
       : [receipt, ...this.snapshot.receipts];
     // Acceptance and progress are available even before the first storage read.
     this.publish({ ready: true, receipts });
-    this.sync();
-    return this.get(activity.id)!.activity;
+    return this.sync();
   }
 
   private publish(snapshot: ActivitySnapshot) {
