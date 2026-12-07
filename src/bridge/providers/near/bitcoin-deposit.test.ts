@@ -371,7 +371,10 @@ it.each(["MetaMask", "WalletConnect"] as const)("records a %s guard rejection af
   expect(loadStoredActivities()[0].near?.submission).toBe("not_sent");
 });
 
-it.each(["MetaMask", "WalletConnect"] as const)("keeps a %s transport rejection after dispatch as attempted", async name => {
+it.each([
+  ["MetaMask", undefined], ["MetaMask", "BITCOIN_NOT_DISPATCHED"],
+  ["WalletConnect", undefined], ["WalletConnect", "BITCOIN_NOT_DISPATCHED"],
+] as const)("keeps a %s transport rejection after dispatch as attempted (code %s)", async (name, code) => {
   const test = setup();
   if (test.input.externalWallet.family !== "bitcoin") throw new Error("Expected Bitcoin wallet");
   let paymentRequest = vi.fn();
@@ -391,7 +394,7 @@ it.each(["MetaMask", "WalletConnect"] as const)("keeps a %s transport rejection 
     test.input.externalWallet.provider = connected.connector;
     paymentRequest = connected.request;
   }
-  paymentRequest.mockRejectedValue(new Error("Wallet connection lost"));
+  paymentRequest.mockRejectedValue(Object.assign(new Error("Wallet connection lost"), code ? { code } : {}));
 
   await submitBridgeTransfer(test.input, test.effects);
 

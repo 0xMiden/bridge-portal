@@ -13,13 +13,6 @@ type SatsProvider = {
 };
 
 const SATS_USER_REJECTION = -32000;
-// The patched Reown connectors throw the same code.
-const BITCOIN_NOT_DISPATCHED = "BITCOIN_NOT_DISPATCHED";
-
-/** True when a send closure's own guard rejected before calling the wallet. */
-export function isBitcoinNotDispatched(error: unknown) {
-  return error instanceof Error && "code" in error && error.code === BITCOIN_NOT_DISPATCHED;
-}
 
 export function metaMaskBitcoinPayment(wallet: BitcoinStandardWallet) {
   if (wallet.name !== "MetaMask") return;
@@ -37,15 +30,16 @@ export function metaMaskBitcoinPayment(wallet: BitcoinStandardWallet) {
     const satoshis = Number(amount);
     if (!Number.isSafeInteger(satoshis) || satoshis <= 0) throw new Error("Enter a valid Bitcoin amount.");
 
-    function assertSender() {
+    function assertSender(markNotDispatched?: () => void) {
       if (wallet.accounts?.[0]?.address !== reviewedSender) {
-        throw Object.assign(new Error("Your Bitcoin payment account changed. Review the transfer again."), { code: BITCOIN_NOT_DISPATCHED });
+        markNotDispatched?.();
+        throw new Error("Your Bitcoin payment account changed. Review the transfer again.");
       }
     }
     assertSender();
-    return async () => {
+    return async (_assertCurrent: () => void, markNotDispatched?: () => void) => {
       // MetaMask uses its active account when building the request. Check it in the same turn as the call.
-      assertSender();
+      assertSender(markNotDispatched);
       const response = await sats.request("sendTransfer", { recipients: [{ address: recipient, amount: satoshis }] });
       if (response?.error) {
         const { code, message } = response.error;

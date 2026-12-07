@@ -1,4 +1,54 @@
+diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
+index 3253da6..287b63f 100644
+--- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
++++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
+@@ -1,5 +1,6 @@
+ import UniversalProvider from '@walletconnect/universal-provider';
+ import {} from '@reown/appkit';
++import { bitcoin } from '@reown/appkit/networks';
+ import { ConstantsUtil as CommonConstantsUtil, ConstantsUtil } from '@reown/appkit-common';
+ import { ChainController, WalletConnectConnector, WcHelpersUtil } from '@reown/appkit-controllers';
+ import { HelpersUtil } from '@reown/appkit-utils';
+@@ -44,6 +45,37 @@ export class BitcoinWalletConnectConnector extends WalletConnectConnector {
+         });
+         return result.txid;
+     }
++    async prepareTransfer({ recipient, amount }, reviewedSender, verifiedPayment) {
++        if (verifiedPayment?.purpose !== AddressPurpose.Payment || verifiedPayment.address !== reviewedSender) {
++            throw new Error('Your Bitcoin payment account changed. Review the transfer again.');
++        }
++        const chain = this.getActiveChain()?.caipNetworkId;
++        if (chain !== bitcoin.caipNetworkId) {
++            throw new Error('Connect a Bitcoin mainnet payment account.');
++        }
++        const provider = this.provider;
++        const topic = provider.session?.topic;
++        const account = `${chain}:${reviewedSender}`;
++        const assertAuthorized = (markNotDispatched) => {
++            const session = provider.session;
++            const namespace = session?.namespaces.bip122;
++            if (this.provider !== provider || !topic || session?.topic !== topic ||
++                !namespace?.methods?.includes('getAccountAddresses') || !namespace.methods.includes('sendTransfer') ||
++                !namespace.accounts?.includes(account)) {
++                markNotDispatched?.();
++                throw new Error('Your Bitcoin wallet authorization changed. Review the transfer again.');
++            }
++        };
++        assertAuthorized();
++        return async (_assertCurrent, markNotDispatched) => {
++            assertAuthorized(markNotDispatched);
++            const result = await provider.request({
++                method: 'sendTransfer',
++                params: { account: reviewedSender, recipientAddress: recipient, amount }
++            }, chain);
++            return result.txid;
++        };
++    }
+     async getAccountAddresses() {
+         this.checkIfMethodIsSupported('getAccountAddresses');
+         const account = this.getAccount(true);
 diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/LeatherConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/LeatherConnector.js
+index 7711b12..905560e 100644
 --- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/LeatherConnector.js
 +++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/LeatherConnector.js
 @@ -1,7 +1,11 @@
@@ -13,7 +63,7 @@ diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/
  export class LeatherConnector extends SatsConnectConnector {
      constructor({ connector }) {
          if (connector.wallet.id !== LeatherConnector.ProviderId) {
-@@ -16,27 +20,57 @@
+@@ -16,27 +20,57 @@ export class LeatherConnector extends SatsConnectConnector {
          return this.wallet?.icon?.replace('data:image/svg', 'data:image/svg+xml');
      }
      async getAccountAddresses() {
@@ -75,7 +125,7 @@ diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/
 +            network,
 +            account
          };
--        const res = await this.internalRequest('sendTransfer',
+-        const res = await this.internalRequest('sendTransfer', 
 -        // @ts-expect-error - expected LeatherWallet params don't match sats-connect
 -        params);
 -        return res.txid;
@@ -83,210 +133,11 @@ diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/
      }
      async signPSBT({ psbt, broadcast = false, signInputs }) {
          const signInputObj = signInputs?.[0];
-diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
---- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
-+++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/BitcoinWalletConnectConnector.js
-@@ -1,5 +1,6 @@
- import UniversalProvider from '@walletconnect/universal-provider';
- import {} from '@reown/appkit';
-+import { bitcoin } from '@reown/appkit/networks';
- import { ConstantsUtil as CommonConstantsUtil, ConstantsUtil } from '@reown/appkit-common';
- import { ChainController, WalletConnectConnector, WcHelpersUtil } from '@reown/appkit-controllers';
- import { HelpersUtil } from '@reown/appkit-utils';
-@@ -44,6 +45,36 @@
-         });
-         return result.txid;
-     }
-+    async prepareTransfer({ recipient, amount }, reviewedSender, verifiedPayment) {
-+        if (verifiedPayment?.purpose !== AddressPurpose.Payment || verifiedPayment.address !== reviewedSender) {
-+            throw new Error('Your Bitcoin payment account changed. Review the transfer again.');
-+        }
-+        const chain = this.getActiveChain()?.caipNetworkId;
-+        if (chain !== bitcoin.caipNetworkId) {
-+            throw new Error('Connect a Bitcoin mainnet payment account.');
-+        }
-+        const provider = this.provider;
-+        const topic = provider.session?.topic;
-+        const account = `${chain}:${reviewedSender}`;
-+        const assertAuthorized = () => {
-+            const session = provider.session;
-+            const namespace = session?.namespaces.bip122;
-+            if (this.provider !== provider || !topic || session?.topic !== topic ||
-+                !namespace?.methods?.includes('getAccountAddresses') || !namespace.methods.includes('sendTransfer') ||
-+                !namespace.accounts?.includes(account)) {
-+                throw Object.assign(new Error('Your Bitcoin wallet authorization changed. Review the transfer again.'), { code: 'BITCOIN_NOT_DISPATCHED' });
-+            }
-+        };
-+        assertAuthorized();
-+        return async () => {
-+            assertAuthorized();
-+            const result = await provider.request({
-+                method: 'sendTransfer',
-+                params: { account: reviewedSender, recipientAddress: recipient, amount }
-+            }, chain);
-+            return result.txid;
-+        };
-+    }
-     async getAccountAddresses() {
-         this.checkIfMethodIsSupported('getAccountAddresses');
-         const account = this.getAccount(true);
-diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
---- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
-+++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
-@@ -1,5 +1,5 @@
--import { BitcoinNetworkType, MessageSigningProtocols, AddressPurpose as SatsConnectAddressPurpose, getProviderById, getProviders } from 'sats-connect';
--import { ConstantsUtil, PresetsUtil } from '@reown/appkit-common';
-+import { BitcoinNetworkType, MessageSigningProtocols, RpcErrorCode, AddressPurpose as SatsConnectAddressPurpose, getProviderById, getProviders } from 'sats-connect';
-+import { ConstantsUtil, PresetsUtil, UserRejectedRequestError } from '@reown/appkit-common';
- import { ChainController, CoreHelperUtil } from '@reown/appkit-controllers';
- import { HelpersUtil } from '@reown/appkit-utils';
- import { mapSatsConnectAddressPurpose } from '../utils/BitcoinConnector.js';
-@@ -126,6 +126,11 @@
-         }
-         const res = await this.internalRequest('sendTransfer', {
-             recipients: [{ address: recipient, amount: parsedAmount }]
-+        }).catch(error => {
-+            if (error?.code === RpcErrorCode.USER_REJECTION) {
-+                throw new UserRejectedRequestError(error);
-+            }
-+            throw error;
-         });
-         return res.txid;
-     }
-diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js
---- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js
-+++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js
-@@ -4,7 +4,6 @@
- import { MethodNotSupportedError } from '../../errors/MethodNotSupportedError.js';
- import { AddressPurpose } from '../../utils/BitcoinConnector.js';
- import { ProviderEventEmitter } from '../../utils/ProviderEventEmitter.js';
--import { UnitsUtil } from '../../utils/UnitsUtil.js';
- export class UnisatConnector extends ProviderEventEmitter {
-     constructor({ id, name, wallet, requestedChains, imageUrl }) {
-         super();
-@@ -17,6 +16,7 @@
-         this.wallet = wallet;
-         this.requestedChains = requestedChains;
-         this.imageUrl = imageUrl;
-+        this.onAccountsChanged = this.onAccountsChanged.bind(this);
-     }
-     get chains() {
-         return this.requestedChains.filter(chain => chain.chainNamespace === ConstantsUtil.CHAIN.BITCOIN);
-@@ -35,7 +35,8 @@
-         return Promise.resolve();
-     }
-     async getAccountAddresses() {
--        const accounts = await this.wallet.requestAccounts();
-+        await this.assertNetwork();
-+        const accounts = await this.wallet.getAccounts();
-         const publicKey = await this.wallet.getPublicKey();
-         const accountList = accounts.map(account => ({
-             address: account,
-@@ -49,16 +50,51 @@
-         return this.wallet.signMessage(params.message, protocol);
-     }
-     async sendTransfer(params) {
--        const network = ChainController.getActiveCaipNetwork(ConstantsUtil.CHAIN.BITCOIN);
--        if (!network) {
--            throw new Error('No active network available');
-+        const send = await this.prepareTransfer(params);
-+        return send();
-+    }
-+    async prepareTransfer(params, reviewedSender) {
-+        const satoshis = Number(params.amount);
-+        if (!Number.isSafeInteger(satoshis) || satoshis <= 0) {
-+            throw new Error('Invalid satoshi amount');
-         }
--        const from = (await this.wallet.getAccounts())[0];
-+        const wallet = this.wallet;
-+        const network = ChainController.getActiveCaipNetwork(ConstantsUtil.CHAIN.BITCOIN);
-+        await this.assertNetwork(network);
-+        const from = (await wallet.getAccounts())[0];
-         if (!from) {
-             throw new Error('No account available');
-         }
--        const result = await this.wallet.sendBitcoin(params.recipient, Number(UnitsUtil.parseSatoshis(params.amount, network)));
--        return result;
-+        if (reviewedSender !== undefined && from !== reviewedSender) {
-+            throw new Error('Your Bitcoin payment account changed. Review the transfer again.');
-+        }
-+        return async (assertCurrent) => {
-+            let changed = false;
-+            const onChange = () => { changed = true; };
-+            try {
-+                try {
-+                    wallet.on('accountsChanged', onChange);
-+                    wallet.on('networkChanged', onChange);
-+                    await this.assertNetwork(network, wallet);
-+                    const [account] = await wallet.getAccounts();
-+                    await this.assertNetwork(network, wallet);
-+                    if (changed || account !== from) {
-+                        throw new Error('Your Bitcoin wallet account or network changed. Review the transfer again.');
-+                    }
-+                    assertCurrent?.();
-+                }
-+                finally {
-+                    wallet.removeListener('accountsChanged', onChange);
-+                    wallet.removeListener('networkChanged', onChange);
-+                }
-+            }
-+            catch (error) {
-+                const message = error?.message ?? 'Your Bitcoin wallet could not be checked. Review the transfer again.';
-+                throw Object.assign(new Error(message, { cause: error }), { code: 'BITCOIN_NOT_DISPATCHED' });
-+            }
-+            // sendBitcoin takes no sender or chain, so call it in the same turn as the final checks.
-+            return wallet.sendBitcoin(params.recipient, satoshis);
-+        };
-     }
-     async signPSBT(params) {
-         const psbtHex = Buffer.from(params.psbt, 'base64').toString('hex');
-@@ -89,6 +125,19 @@
-             txid
-         };
-     }
-+    async assertNetwork(network = ChainController.getActiveCaipNetwork(ConstantsUtil.CHAIN.BITCOIN), wallet = this.wallet) {
-+        if (!network) {
-+            throw new Error('No active network available');
-+        }
-+        // UniSat can use the same payment address on Bitcoin and Fractal.
-+        if (this.id === 'unisat' || typeof wallet.getChain === 'function') {
-+            const chain = await wallet.getChain?.();
-+            if (chain?.enum !== this.getNetwork(network.caipNetworkId)) {
-+                const name = network.caipNetworkId === bitcoin.caipNetworkId ? 'Bitcoin mainnet' : network.name;
-+                throw new Error(`Switch your wallet to ${name} and review the transfer again.`);
-+            }
-+        }
-+    }
-     async switchNetwork(caipNetworkId) {
-         const network = this.getNetwork(caipNetworkId);
-         await this.wallet.switchChain(network);
-@@ -97,16 +146,19 @@
-         return Promise.reject(new MethodNotSupportedError(this.id, 'request'));
-     }
-     onAccountsChanged(account) {
--        if (typeof account === 'object' && account && 'address' in account) {
-+        if (Array.isArray(account) && account.every(address => typeof address === 'string')) {
-+            this.emit('accountsChanged', account);
-+        }
-+        else if (typeof account === 'object' && account && 'address' in account) {
-             this.emit('accountsChanged', [account.address]);
-         }
-     }
-     bindEvents() {
-         this.unbindEvents();
--        this.wallet.on('accountsChanged', this.onAccountsChanged.bind(this));
-+        this.wallet.on('accountsChanged', this.onAccountsChanged);
-     }
-     unbindEvents() {
--        this.wallet.removeListener('accountsChanged', this.onAccountsChanged.bind(this));
-+        this.wallet.removeListener('accountsChanged', this.onAccountsChanged);
-     }
-     static getWallet(params) {
-         if (!CoreHelperUtil.isClient()) {
 diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/OKXConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/OKXConnector.js
+index 02db853..d3b2e5d 100644
 --- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/OKXConnector.js
 +++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/OKXConnector.js
-@@ -54,20 +54,24 @@
+@@ -54,20 +54,24 @@ export class OKXConnector extends ProviderEventEmitter {
          return this.wallet.signMessage(params.message, protocol);
      }
      async sendTransfer(params) {
@@ -318,3 +169,159 @@ diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/
      }
      async signPSBT(params) {
          const psbtHex = Buffer.from(params.psbt, 'base64').toString('hex');
+diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
+index 67d8bdb..51393d1 100644
+--- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
++++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/SatsConnectConnector.js
+@@ -1,5 +1,5 @@
+-import { BitcoinNetworkType, MessageSigningProtocols, AddressPurpose as SatsConnectAddressPurpose, getProviderById, getProviders } from 'sats-connect';
+-import { ConstantsUtil, PresetsUtil } from '@reown/appkit-common';
++import { BitcoinNetworkType, MessageSigningProtocols, RpcErrorCode, AddressPurpose as SatsConnectAddressPurpose, getProviderById, getProviders } from 'sats-connect';
++import { ConstantsUtil, PresetsUtil, UserRejectedRequestError } from '@reown/appkit-common';
+ import { ChainController, CoreHelperUtil } from '@reown/appkit-controllers';
+ import { HelpersUtil } from '@reown/appkit-utils';
+ import { mapSatsConnectAddressPurpose } from '../utils/BitcoinConnector.js';
+@@ -126,6 +126,11 @@ export class SatsConnectConnector extends ProviderEventEmitter {
+         }
+         const res = await this.internalRequest('sendTransfer', {
+             recipients: [{ address: recipient, amount: parsedAmount }]
++        }).catch(error => {
++            if (error?.code === RpcErrorCode.USER_REJECTION) {
++                throw new UserRejectedRequestError(error);
++            }
++            throw error;
+         });
+         return res.txid;
+     }
+diff --git a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js
+index c9d6143..803e95b 100644
+--- a/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js
++++ b/node_modules/@reown/appkit-adapter-bitcoin/dist/esm/src/connectors/UnisatConnector/index.js
+@@ -4,7 +4,6 @@ import { bitcoin, bitcoinSignet, bitcoinTestnet } from '@reown/appkit/networks';
+ import { MethodNotSupportedError } from '../../errors/MethodNotSupportedError.js';
+ import { AddressPurpose } from '../../utils/BitcoinConnector.js';
+ import { ProviderEventEmitter } from '../../utils/ProviderEventEmitter.js';
+-import { UnitsUtil } from '../../utils/UnitsUtil.js';
+ export class UnisatConnector extends ProviderEventEmitter {
+     constructor({ id, name, wallet, requestedChains, imageUrl }) {
+         super();
+@@ -17,6 +16,7 @@ export class UnisatConnector extends ProviderEventEmitter {
+         this.wallet = wallet;
+         this.requestedChains = requestedChains;
+         this.imageUrl = imageUrl;
++        this.onAccountsChanged = this.onAccountsChanged.bind(this);
+     }
+     get chains() {
+         return this.requestedChains.filter(chain => chain.chainNamespace === ConstantsUtil.CHAIN.BITCOIN);
+@@ -35,7 +35,8 @@ export class UnisatConnector extends ProviderEventEmitter {
+         return Promise.resolve();
+     }
+     async getAccountAddresses() {
+-        const accounts = await this.wallet.requestAccounts();
++        await this.assertNetwork();
++        const accounts = await this.wallet.getAccounts();
+         const publicKey = await this.wallet.getPublicKey();
+         const accountList = accounts.map(account => ({
+             address: account,
+@@ -49,16 +50,52 @@ export class UnisatConnector extends ProviderEventEmitter {
+         return this.wallet.signMessage(params.message, protocol);
+     }
+     async sendTransfer(params) {
+-        const network = ChainController.getActiveCaipNetwork(ConstantsUtil.CHAIN.BITCOIN);
+-        if (!network) {
+-            throw new Error('No active network available');
++        const send = await this.prepareTransfer(params);
++        return send();
++    }
++    async prepareTransfer(params, reviewedSender) {
++        const satoshis = Number(params.amount);
++        if (!Number.isSafeInteger(satoshis) || satoshis <= 0) {
++            throw new Error('Invalid satoshi amount');
+         }
+-        const from = (await this.wallet.getAccounts())[0];
++        const wallet = this.wallet;
++        const network = ChainController.getActiveCaipNetwork(ConstantsUtil.CHAIN.BITCOIN);
++        await this.assertNetwork(network);
++        const from = (await wallet.getAccounts())[0];
+         if (!from) {
+             throw new Error('No account available');
+         }
+-        const result = await this.wallet.sendBitcoin(params.recipient, Number(UnitsUtil.parseSatoshis(params.amount, network)));
+-        return result;
++        if (reviewedSender !== undefined && from !== reviewedSender) {
++            throw new Error('Your Bitcoin payment account changed. Review the transfer again.');
++        }
++        return async (assertCurrent, markNotDispatched) => {
++            let changed = false;
++            const onChange = () => { changed = true; };
++            try {
++                try {
++                    wallet.on('accountsChanged', onChange);
++                    wallet.on('networkChanged', onChange);
++                    await this.assertNetwork(network, wallet);
++                    const [account] = await wallet.getAccounts();
++                    await this.assertNetwork(network, wallet);
++                    if (changed || account !== from) {
++                        throw new Error('Your Bitcoin wallet account or network changed. Review the transfer again.');
++                    }
++                    assertCurrent?.();
++                }
++                finally {
++                    wallet.removeListener('accountsChanged', onChange);
++                    wallet.removeListener('networkChanged', onChange);
++                }
++            }
++            catch (error) {
++                const message = error?.message ?? 'Your Bitcoin wallet could not be checked. Review the transfer again.';
++                markNotDispatched?.();
++                throw new Error(message, { cause: error });
++            }
++            // sendBitcoin takes no sender or chain, so call it in the same turn as the final checks.
++            return wallet.sendBitcoin(params.recipient, satoshis);
++        };
+     }
+     async signPSBT(params) {
+         const psbtHex = Buffer.from(params.psbt, 'base64').toString('hex');
+@@ -89,6 +126,19 @@ export class UnisatConnector extends ProviderEventEmitter {
+             txid
+         };
+     }
++    async assertNetwork(network = ChainController.getActiveCaipNetwork(ConstantsUtil.CHAIN.BITCOIN), wallet = this.wallet) {
++        if (!network) {
++            throw new Error('No active network available');
++        }
++        // UniSat can use the same payment address on Bitcoin and Fractal.
++        if (this.id === 'unisat' || typeof wallet.getChain === 'function') {
++            const chain = await wallet.getChain?.();
++            if (chain?.enum !== this.getNetwork(network.caipNetworkId)) {
++                const name = network.caipNetworkId === bitcoin.caipNetworkId ? 'Bitcoin mainnet' : network.name;
++                throw new Error(`Switch your wallet to ${name} and review the transfer again.`);
++            }
++        }
++    }
+     async switchNetwork(caipNetworkId) {
+         const network = this.getNetwork(caipNetworkId);
+         await this.wallet.switchChain(network);
+@@ -97,16 +147,19 @@ export class UnisatConnector extends ProviderEventEmitter {
+         return Promise.reject(new MethodNotSupportedError(this.id, 'request'));
+     }
+     onAccountsChanged(account) {
+-        if (typeof account === 'object' && account && 'address' in account) {
++        if (Array.isArray(account) && account.every(address => typeof address === 'string')) {
++            this.emit('accountsChanged', account);
++        }
++        else if (typeof account === 'object' && account && 'address' in account) {
+             this.emit('accountsChanged', [account.address]);
+         }
+     }
+     bindEvents() {
+         this.unbindEvents();
+-        this.wallet.on('accountsChanged', this.onAccountsChanged.bind(this));
++        this.wallet.on('accountsChanged', this.onAccountsChanged);
+     }
+     unbindEvents() {
+-        this.wallet.removeListener('accountsChanged', this.onAccountsChanged.bind(this));
++        this.wallet.removeListener('accountsChanged', this.onAccountsChanged);
+     }
+     static getWallet(params) {
+         if (!CoreHelperUtil.isClient()) {

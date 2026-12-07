@@ -3,7 +3,6 @@ import { formatUnits } from "viem";
 import { isEvmAsset } from "../../core/assets";
 import type { SubmissionContext } from "../../core/submission";
 import { assertRecipientAccount } from "../../../wallets/bridge-wallet";
-import { isBitcoinNotDispatched } from "../../../wallets/bitcoin/sats-connect";
 import { isUserRejection } from "../../../wallets/errors";
 import { prepareBitcoinDeposit } from "./bitcoin-deposit";
 import { normalizeMidenAccountHex } from "../../miden-address";
@@ -52,7 +51,7 @@ function assertBreadAccount({ input }: SubmissionContext) {
   input.midenWallet.assertAccount(input.midenAccount);
 }
 
-type WalletRequest<T> = (assertCurrent: () => void) => Promise<T>;
+type WalletRequest<T> = (assertCurrent: () => void, markNotDispatched?: () => void) => Promise<T>;
 
 function assertFundingCurrent(context: SubmissionContext, operation: NearOperation) {
   assertBreadAccount(context);
@@ -61,6 +60,8 @@ function assertFundingCurrent(context: SubmissionContext, operation: NearOperati
 
 async function requestFunding<T>(context: SubmissionContext, operation: NearOperation, prepareRequest: () => Promise<WalletRequest<T>>) {
   const assertCurrent = () => assertFundingCurrent(context, operation);
+  let notDispatched = false;
+  const markNotDispatched = () => { notDispatched = true; };
   let send: WalletRequest<T>;
   try {
     // Saving the claim can wait behind another tab's storage lock.
@@ -72,12 +73,13 @@ async function requestFunding<T>(context: SubmissionContext, operation: NearOper
       fundingIssue: leatherAccount ? "leather_signing_account" : undefined } });
     throw error;
   }
-  try { return await send(assertCurrent); }
+  try { return await send(assertCurrent, markNotDispatched); }
   catch (error) {
     // Only the original wallet request can prove the payment was declined.
     // A lost response or an error while waiting for confirmation stays trackable.
-    if (isUserRejection(error)) await context.persist({ near: { ...operation, submission: "declined" } });
-    else if (context.route.source.kind === "nep141" || isBitcoinNotDispatched(error)) await context.persist({ near: { ...operation, submission: "not_sent" } });
+    if (notDispatched) await context.persist({ near: { ...operation, submission: "not_sent" } });
+    else if (isUserRejection(error)) await context.persist({ near: { ...operation, submission: "declined" } });
+    else if (context.route.source.kind === "nep141") await context.persist({ near: { ...operation, submission: "not_sent" } });
     throw error;
   }
 }
