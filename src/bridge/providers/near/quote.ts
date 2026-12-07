@@ -5,7 +5,7 @@ import { solanaAddressSchema, solanaSignatureSchema } from "../../solana/address
 import { nearAccountId, nearTransactionHash } from "../../near/chain";
 import { isEvmAsset, type BridgeAsset } from "../../core/assets";
 import { transactionHashSchema } from "../../evm/evm-schema";
-import { nearConfig, nearReceiptPairs } from "../../../config/near/config";
+import { nearConfig } from "../../../config/near/config";
 import type { QuoteRequest, QuoteResult } from "../../core/quote";
 import { nearInputSchema, nearQuoteSchema, nearMidenAddress, nearEvmAddress, type NearInput, type NearQuoteResponse } from "./schema";
 
@@ -17,23 +17,11 @@ export function nearPair(routeId: string) {
   return pair;
 }
 
-function directedAssets(routeId: string, pair: ReturnType<typeof nearPair>) {
+export function nearRouteAssets(routeId: string) {
+  const pair = nearPair(routeId);
   return pair.id === routeId
     ? { mode: "send" as const, source: pair.source, destination: pair.destination }
     : { mode: "receive" as const, source: pair.destination, destination: pair.source };
-}
-
-export function nearRouteAssets(routeId: string) {
-  return directedAssets(routeId, nearPair(routeId));
-}
-
-export function nearReceiptAssets(routeId: string, quote: NearQuoteResponse) {
-  for (const pair of nearReceiptPairs) {
-    if (pair.id !== routeId && pair.receiveId !== routeId) continue;
-    const assets = directedAssets(routeId, pair);
-    if (assets.source.assetId === quote.quoteRequest.originAsset && assets.destination.assetId === quote.quoteRequest.destinationAsset) return assets;
-  }
-  throw new Error("NEAR receipt does not match a released route.");
 }
 
 /** parseUnits rounds extra precision; transfers must reject it instead. */
@@ -105,11 +93,10 @@ export function verifyNearQuote(value: unknown, input: NearInput, dry: boolean, 
 export function verifySignedNearQuote(response: NearQuoteResponse, input: NearInput, dry: boolean, requireLive = true): NearQuoteResponse {
   // The SDK pins the official manager public key; never accept one from a caller.
   if (!verifyQuoteSignature(response as unknown as QuoteResponse)) throw new Error("Invalid NEAR quote signature.");
-  const pair = requireLive || dry ? nearRouteAssets(input.routeId) : nearReceiptAssets(input.routeId, response);
+  const pair = nearRouteAssets(input.routeId);
   const expected = nearRequest(input, dry, response.quoteRequest.deadline, pair);
   for (const [key, value] of Object.entries(expected)) {
-    // Relay wait controls latency, not transfer terms. Its original value is
-    // signature-verified above; saved quotes may predate the current policy.
+    // The relay's wait time is signed metadata, independent of the transfer terms.
     if (key === "quoteWaitingTimeMs") continue;
     if (response.quoteRequest[key] !== value) throw new Error("NEAR quote does not match this transfer. Review again.");
   }
@@ -119,7 +106,7 @@ export function verifySignedNearQuote(response: NearQuoteResponse, input: NearIn
     throw new Error("NEAR returned invalid transfer amounts.");
   }
   if (input.mode === "receive" && BigInt(quote.amountOut) > MIDEN_MAX_AMOUNT) throw new Error("Output exceeds Miden's transfer limit.");
-  if (requireLive && pair.destination.network === "solana" && BigInt(quote.amountOut) > (1n << 64n) - 1n) {
+  if (pair.destination.network === "solana" && BigInt(quote.amountOut) > (1n << 64n) - 1n) {
     throw new Error("Output exceeds Solana's transfer limit.");
   }
   if (!dry && !quote.depositAddress) throw new Error("NEAR did not return a deposit address.");
@@ -155,7 +142,7 @@ export function nearQuoteResult(response: NearQuoteResponse, routeId: string): Q
 }
 
 /** Signed request values recover the original binding after a reload or route pause. */
-export function nearTrackingInput(routeId: string, quote: NearQuoteResponse, { mode, source } = nearReceiptAssets(routeId, quote)): NearInput {
+export function nearTrackingInput(routeId: string, quote: NearQuoteResponse, { mode, source } = nearRouteAssets(routeId)): NearInput {
   return nearInputSchema.parse({ routeId, mode, amount: formatUnits(BigInt(quote.quoteRequest.amount), source.decimals),
     midenAccount: mode === "send" ? quote.quoteRequest.refundTo : quote.quoteRequest.recipient,
     externalAddress: mode === "send" ? quote.quoteRequest.recipient : quote.quoteRequest.refundTo });

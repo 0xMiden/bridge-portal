@@ -87,7 +87,7 @@ function setup(provider: "agglayer" | "epoch") {
     quote: { kind: "epoch", received: "1", validity: { kind: "time", expiresAt: Date.now() + 60000 },
       request: { routeId: route.id, recovery: route.recovery, amount: "1", midenAccount: MIDEN, externalAddress: SPONSOR } },
   };
-  const effects = { openExternalWallet: vi.fn(), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(), activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
+  const effects = { openExternalWallet: vi.fn(), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(), activities: new ActivityStore(activityPersistence), showUnsavedReceipt: vi.fn(), navigate: vi.fn() };
   return { input, effects, requestTransaction, waitForTransaction };
 }
 

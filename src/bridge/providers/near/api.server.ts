@@ -1,7 +1,6 @@
 import { ApiError, OneClickService, OpenAPI, type CancelablePromise } from "@defuse-protocol/one-click-sdk-typescript";
-import { nearInputSchema, nearPrepareInputSchema, nearTrackingInputSchema, nearDepositInputSchema, nearStatusResponseSchema, nearQuoteSchema, nearCorrelationId, nearEvmAddress } from "./schema";
-import { bitcoinAddressSchema } from "../../bitcoin/address";
-import { nearRequest, verifyNearQuote, verifySignedNearQuote, nearReceiptAssets, nearTrackingInput, nearDepositWindow, validateNearTxHash } from "./quote";
+import { nearInputSchema, nearPrepareInputSchema, nearTrackingInputSchema, nearDepositInputSchema, nearStatusResponseSchema, nearQuoteSchema, nearCorrelationId } from "./schema";
+import { nearRequest, verifyNearQuote, verifySignedNearQuote, nearRouteAssets, nearTrackingInput, nearDepositWindow, validateNearTxHash } from "./quote";
 import { currentBridgeConfig } from "../../../config/bridge-config";
 
 const API = "https://1click.chaindefuser.com";
@@ -74,10 +73,9 @@ async function upstream<T>(operation: "quote" | "status" | "deposit", start: () 
 
 async function quote(body: unknown, dry: boolean, signal: AbortSignal) {
   const { input, request, reviewed } = validateCaller(() => {
-    const accounts = normalizeQuoteAccounts(body);
     const { quote: reviewed, ...input } = dry
-      ? { ...nearInputSchema.parse(accounts), quote: undefined }
-      : nearPrepareInputSchema.parse(accounts);
+      ? { ...nearInputSchema.parse(body), quote: undefined }
+      : nearPrepareInputSchema.parse(body);
     const deadline = new Date(Date.now() + nearDepositWindow(input.routeId)).toISOString();
     return { input, request: nearRequest(input, dry, deadline), reviewed };
   });
@@ -96,20 +94,6 @@ async function quote(body: unknown, dry: boolean, signal: AbortSignal) {
   }
 }
 
-/** Accept requests from older open tabs. The strict input schema rejects multiple address fields. */
-function normalizeQuoteAccounts(body: unknown) {
-  if (!body || typeof body !== "object" || "externalAddress" in body) return body;
-  if ("evmAddress" in body) {
-    const { evmAddress, ...rest } = body;
-    return { ...rest, externalAddress: nearEvmAddress.parse(evmAddress) };
-  }
-  if ("bitcoinAddress" in body) {
-    const { bitcoinAddress, ...rest } = body;
-    return { ...rest, externalAddress: bitcoinAddressSchema.parse(bitcoinAddress) };
-  }
-  return body;
-}
-
 function validateCaller<T>(read: () => T): T {
   try { return read(); }
   catch { throw new NearApiError("Invalid route, amount, accounts or signed NEAR quote.", 400); }
@@ -118,7 +102,7 @@ function validateCaller<T>(read: () => T): T {
 async function track(body: unknown, notify: boolean, signal: AbortSignal) {
   const { original, bound, assets, txHash } = validateCaller(() => {
     const input = notify ? nearDepositInputSchema.parse(body) : { ...nearTrackingInputSchema.parse(body), txHash: undefined };
-    const assets = nearReceiptAssets(input.routeId, input.quote);
+    const assets = nearRouteAssets(input.routeId);
     const bound = nearTrackingInput(input.routeId, input.quote, assets);
     const original = verifySignedNearQuote(input.quote, bound, false, false);
     const txHash = input.txHash && validateNearTxHash(assets.source, input.txHash);

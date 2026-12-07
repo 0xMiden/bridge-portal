@@ -61,7 +61,7 @@ describe.each([
       externalWallet: { family: "evm", connected: true, address: SPONSOR, provider: { request: vi.fn().mockResolvedValue(route.source.network === "polygon" ? "0x89" : "0xaa36a7") } },
       midenWallet: { connected: true, address: midenAccount, requestTransaction: vi.fn(), waitForTransaction: vi.fn() },
     };
-    const effects = { openExternalWallet: vi.fn(), verifyBalanceCap: vi.fn(async () => {}), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(), activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
+    const effects = { openExternalWallet: vi.fn(), verifyBalanceCap: vi.fn(async () => {}), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(), activities: new ActivityStore(activityPersistence), showUnsavedReceipt: vi.fn(), navigate: vi.fn() };
     return { input, effects, getQuote };
   }
 

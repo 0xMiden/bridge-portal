@@ -43,7 +43,6 @@ export interface ActivityPersistence {
     activities: Activity[];
     complete: boolean;
     canFund(id: string, nearAccount?: string): boolean;
-    needsMigration: boolean;
     write(changes: Activity[]): void;
   };
   withWriteLock(commit: () => boolean): boolean | Promise<boolean>;
@@ -88,20 +87,23 @@ export class ActivityStore {
     return this.snapshot.receipts.find(receipt => receipt.activity.id === id);
   }
 
-  record(activity: Activity): Activity {
-    return this.update(normalizeActivityState({
+  /** Publish immediately and report this receipt's durability after the write lock releases. */
+  async record(activity: Activity): Promise<ActivityReceipt> {
+    await this.update(normalizeActivityState({
       ...activity,
       ...(activity.sourceTxHash ? { txHash: shortAddress(activity.sourceTxHash) } : {}),
     }));
+    return this.get(activity.id)!;
   }
 
   patch(id: string, patch: Partial<Activity>): Activity | undefined {
     const receipt = this.get(id);
     if (!receipt) return;
-    return this.update(applyActivityPatch(receipt.activity, {
+    this.update(applyActivityPatch(receipt.activity, {
       ...patch,
       ...(patch.sourceTxHash ? { txHash: shortAddress(patch.sourceTxHash) } : {}),
     }));
+    return this.get(id)?.activity;
   }
 
   /** Restore history and replay only unsaved changes onto the latest durable rows. */
@@ -135,7 +137,7 @@ export class ActivityStore {
       receipts = [...pending, ...stored.values()].sort((a, b) =>
         activityStartedAt(b.activity) - activityStartedAt(a.activity),
       );
-      if (pending.length || history.needsMigration) {
+      if (pending.length) {
         history.write(pending.map(receipt => receipt.activity));
         receipts = receipts.map(({ activity }) => ({ activity }));
       }
@@ -148,15 +150,14 @@ export class ActivityStore {
     return saved;
   }
 
-  private update(activity: Activity): Activity {
+  private update(activity: Activity): boolean | Promise<boolean> {
     const current = this.get(activity.id);
     // Capture effective changes after the domain merger rejects stale phases.
     const changed = Object.fromEntries(Object.entries(activity).filter(([key, value]) =>
       key !== "updatedAt" && value !== undefined && !sameReceiptValue(value, current?.activity[key as keyof Activity]),
     ));
     if (current && !Object.keys(changed).length) {
-      if (current.unsavedChanges) this.sync();
-      return current.activity;
+      return current.unsavedChanges ? this.sync() : true;
     }
     const receipt = { activity, unsavedChanges: { ...current?.unsavedChanges, ...changed, updatedAt: activity.updatedAt } };
     const receipts = current
@@ -164,8 +165,7 @@ export class ActivityStore {
       : [receipt, ...this.snapshot.receipts];
     // Acceptance and progress are available even before the first storage read.
     this.publish({ ready: true, receipts });
-    this.sync();
-    return this.get(activity.id)!.activity;
+    return this.sync();
   }
 
   private publish(snapshot: ActivitySnapshot) {

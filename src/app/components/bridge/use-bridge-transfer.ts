@@ -27,7 +27,8 @@ type TransferState =
   | { status: "submitting"; review: ReviewedTransfer; phase: string; error: string };
 
 /** Review and submission share one snapshot; cancelling discards only that snapshot. */
-export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string }, wallets: BridgeWallets, environment: BridgeEnvironment) {
+export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string }, wallets: BridgeWallets,
+  environment: BridgeEnvironment, showUnsavedReceipt: (id: string) => void) {
   const router = useRouter();
   const activities = useActivityStore();
   const lockNetworkSelection = useLockNetworkSelection();
@@ -131,7 +132,7 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
           ? { status: "submitting", review: reviewed, phase: "", error: current.error }
           : { status: "editing", error: current.error }),
         onPhaseChange: phase => setState(current => current.status === "submitting" ? { ...current, phase } : current),
-        activities, navigate: path => router.push(path),
+        activities, showUnsavedReceipt, navigate: path => router.push(path),
       });
     } finally {
       unlockNetworkSelection();

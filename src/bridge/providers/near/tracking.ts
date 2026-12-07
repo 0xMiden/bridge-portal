@@ -4,7 +4,7 @@ import type { Activity } from "../../core/models";
 import { nearDepositOutcome } from "../../near/rpc";
 import { nearPost, notifyNearDeposit } from "./client";
 import { nearStatusResponseSchema } from "./schema";
-import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote, validateNearTxHash } from "./quote";
+import { nearRouteAssets, nearTrackingInput, verifySignedNearQuote, validateNearTxHash } from "./quote";
 import { observeNearEvmSource } from "./evm-source";
 import { awaitsNearDeposit, hasFinalizedNearEvmSource, hasUnconfirmedNearBroadcast, isNearEvmDeposit,
   missingNearSettlement, needsNearEvmSourceOutcome, needsNearSourceOutcome } from "./operation";
@@ -34,7 +34,7 @@ export const nearMonitor: ActivityMonitor = {
     const { near } = activity;
     if (!near || near.submission === "declined" || near.submission === "not_sent") return false;
     if (needsNearSourceOutcome(activity)) return true;
-    if (near.status === "SUCCESS") return !near.statusUpdatedAt || Boolean(refresh && missingNearSettlement(activity));
+    if (near.status === "SUCCESS") return Boolean(refresh && missingNearSettlement(activity));
     if (near.status === "FAILED") return needsNearEvmSourceOutcome(activity);
     return near.status !== "REFUNDED";
   },
@@ -44,7 +44,7 @@ export const nearMonitor: ActivityMonitor = {
     const body = { routeId: activity.routeId, quote: operation.quote };
     try {
       const status = nearStatusResponseSchema.parse(await nearPost("status", body, signal));
-      const pair = nearReceiptAssets(body.routeId, body.quote);
+      const pair = nearRouteAssets(body.routeId);
       verifySignedNearQuote(status.quoteResponse, nearTrackingInput(body.routeId, body.quote, pair), false, false);
       if (status.quoteResponse.signature !== body.quote.signature) throw new Error("Quote reference mismatch.");
       for (const tx of status.swapDetails.originChainTxHashes) validateNearTxHash(pair.source, tx.hash);
@@ -77,7 +77,7 @@ export const nearMonitor: ActivityMonitor = {
         (sourceOutcome?.status === "confirmed" && sourceOutcome.hash === sourceHash);
       // The note ID is saved before the wallet prompt. Wait for the source transaction before notifying.
       const notification = status.status === "PENDING_DEPOSIT" && operation.status === "PENDING_DEPOSIT" && sourceHash && depositHash &&
-        sourceReady && operation.notification === "pending" && retryAt !== null && (retryAt ?? 0) <= Date.now()
+        sourceReady && operation.notification === "pending" && typeof retryAt === "number" && retryAt <= Date.now()
         ? await notifyNearDeposit({ ...body, txHash: depositHash }, null, signal) : undefined;
       const creditedEvmSource = evmDeposit && funded && singleDeposit
         ? { hash: status.swapDetails.originChainTxHashes[0].hash, statusUpdatedAt: status.updatedAt } : operation.creditedEvmSource;

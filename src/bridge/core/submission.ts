@@ -36,6 +36,7 @@ export interface SubmissionEffects {
   onPhaseChange: (phase: string) => void;
   activities: Pick<ActivityStore, "record" | "patch"> & Partial<Pick<ActivityStore, "get" | "sync" | "getSnapshot">>;
   navigate: (path: string) => void;
+  showUnsavedReceipt: (id: string) => void;
 }
 
 export type SubmissionContext = {
@@ -43,7 +44,7 @@ export type SubmissionContext = {
   route: BridgeRoute;
   phase: (message: string) => void;
   /** Retain a receipt only after the provider acknowledges the source submission. */
-  record: (patch: Partial<Activity>) => Activity;
+  record: (patch: Partial<Activity>) => void;
   /** Require durable storage before asking a wallet to fund a NEAR quote. */
   persist: (patch: Partial<Activity>) => Promise<Activity>;
   /** Save a previously recorded receipt before releasing its funding reservation. */

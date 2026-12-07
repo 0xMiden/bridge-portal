@@ -75,7 +75,7 @@ function setup(kind: "native" | "erc20" = "native") {
     midenWallet: { connected: true, address: bound.midenAccount, assertAccount: vi.fn(), requestTransaction: vi.fn() },
   };
   const effects = { openExternalWallet: vi.fn(), verifyBalanceCap: vi.fn(async () => {}), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(),
-    activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
+    activities: new ActivityStore(activityPersistence), showUnsavedReceipt: vi.fn(), navigate: vi.fn() };
   effects.activities.sync();
   fetcher.mockImplementation(async path => String(path).endsWith("prepare") ? Response.json(quote) : Response.json(nearStatus(quote)));
   return { input, effects, quote, route, writes, wallet };
@@ -152,9 +152,6 @@ it.each(["SUCCESS", "REFUNDED"] as const)("tracks %s with Miden output precision
   fetcher.mockImplementation(async path => String(path).endsWith("prepare") ? Response.json(test.quote) : Response.json({ error: "Unavailable" }, { status: 503 }));
   await submitBridgeTransfer(test.input, test.effects);
   expect(test.effects.onError).not.toHaveBeenCalled();
-  // The first live inbound receipt predates the normalized explorer account.
-  saveActivities(loadStoredActivities().map(activity => ({ ...activity, midenAccountHex: undefined })));
-  test.effects.activities.sync();
   const activity = loadStoredActivities()[0];
   const statusPayload = { ...nearStatus(test.quote, status), swapDetails: {
     originChainTxHashes: [{ hash: nearTxHash }], destinationChainTxHashes: status === "SUCCESS" ? [{ hash: nearDestinationHash }] : [],
@@ -914,19 +911,6 @@ it("keeps a later real source failure after reopening an unrelated EVM cancellat
   expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED",
     finalizedEvmTxHash: creditedHash, finalizedEvmSourceFailed: true } });
   expect(activity.near?.submission).not.toBe("confirmed");
-});
-
-it.each(["KNOWN_DEPOSIT_TX", "FAILED"] as const)("rechecks an older %s receipt saved as confirmed without chain evidence", async status => {
-  const test = setup();
-  await submitBridgeTransfer(test.input, test.effects);
-  const [activity] = loadStoredActivities();
-  saveActivities([{ ...activity, near: { ...activity.near!, status, submission: "confirmed" } }]);
-  const [reopened] = loadStoredActivities();
-  fetcher.mockImplementation(async () => Response.json(nearStatus(test.quote, status)));
-  rpc.receipt.mockResolvedValue({ ...mined, transactionHash: nearTxHash, status: "reverted" });
-  const observation = await observeActivity(reopened, new AbortController().signal);
-  expect(observation?.patch.failureLeg).toBe("source");
-  expect(reopened.near?.submission).toBe("accepted");
 });
 
 it("checks a deposit hash recovered from 1Click after the wallet response was lost", async () => {

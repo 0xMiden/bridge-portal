@@ -46,7 +46,7 @@ function setup(binding = bitcoinReceiveInput) {
     midenWallet: { connected: true, address: accounts.midenAccount, assertAccount: vi.fn(), requestTransaction: walletRequest },
   };
   const effects = { openExternalWallet: vi.fn(), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(),
-    verifyBalanceCap: vi.fn(), activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
+    verifyBalanceCap: vi.fn(), activities: new ActivityStore(activityPersistence), showUnsavedReceipt: vi.fn(), navigate: vi.fn() };
   effects.activities.sync();
   fetcher.mockImplementation(async path => {
     if (String(path).endsWith("prepare")) return Response.json(quote);
@@ -179,25 +179,6 @@ it("keeps the wallet hash if settlement does not identify which deposit was mine
   expect(loadStoredActivities()[0].sourceTxHash).toBe("ab".repeat(32));
 });
 
-it("refreshes an ambiguous amount on a completed receipt saved by an older portal", async () => {
-  const test = setup();
-  await submitBridgeTransfer(test.input, test.effects);
-  const [old] = loadStoredActivities();
-  saveActivities([{ ...old, receivedAmount: "0.00098248", near: { ...old.near!, status: "SUCCESS" } }]);
-  test.effects.activities.sync();
-  const receipt = loadStoredActivities()[0];
-  expect(activityDetailFor(receipt).receipt.receivedAmount).toBe("—");
-  expect(nearMonitor.canPoll(receipt)).toBe(true);
-  fetcher.mockResolvedValueOnce(Response.json({ ...nearStatus(test.quote, "SUCCESS"), swapDetails: {
-    originChainTxHashes: [], destinationChainTxHashes: [], amountOut: "98248",
-  } }));
-  const observation = await nearMonitor.observe(receipt, new AbortController().signal);
-  test.effects.activities.patch(receipt.id, observation.patch);
-  const [refreshed] = loadStoredActivities();
-  expect(activityDetailFor(refreshed).receipt.receivedAmount).toBe("0.00098248");
-  expect(nearMonitor.canPoll(refreshed)).toBe(false);
-});
-
 it("saves a definitive wallet refusal as a terminal receipt without asking for the same payment again", async () => {
   const test = setup();
   test.sendTransfer.mockRejectedValueOnce(Object.assign(new Error("User rejected the request"), { code: 4001 }));
@@ -209,18 +190,16 @@ it("saves a definitive wallet refusal as a terminal receipt without asking for t
   expect(test.sendTransfer).toHaveBeenCalledTimes(1);
 });
 
-it.each([activityStorageKey, "miden.bridge.ui.activities.v2"])("preserves a malformed funding claim in %s across other writes and reload", async key => {
+it("preserves a malformed funding claim across other writes and reload", async () => {
   const test = setup();
   await submitBridgeTransfer(test.input, test.effects);
   const [funded] = loadStoredActivities();
   const damaged = { ...funded, near: { ...funded.near!, networkFee: null } };
   saveActivities([]);
-  window.localStorage.setItem(key, JSON.stringify([damaged]));
+  window.localStorage.setItem(activityStorageKey, JSON.stringify([damaged]));
   const reopened = new ActivityStore(activityPersistence);
   await reopened.sync();
   reopened.record({ ...funded, id: "other-receipt" });
-  // An older portal can replace its whole v2 history on its next write.
-  window.localStorage.setItem("miden.bridge.ui.activities.v2", "[]");
   test.effects.activities = new ActivityStore(activityPersistence);
   await submitBridgeTransfer(test.input, test.effects);
   expect(test.sendTransfer).toHaveBeenCalledTimes(1);

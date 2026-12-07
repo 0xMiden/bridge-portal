@@ -19,7 +19,7 @@ type LoadedActivityProps = Pick<Tracking, "monitorError" | "lastCheckedAt" | "re
   activity: Activity;
 };
 
-export function ActivityDetail({ id }: { id: string }) {
+export function ActivityDetail({ id, onLeave }: { id: string; onLeave?: () => void }) {
   const tracking = useActivityTracking(id);
   const environment = useBridgeEnvironment();
   const selectEnvironment = useSelectBridgeEnvironment();
@@ -27,10 +27,10 @@ export function ActivityDetail({ id }: { id: string }) {
     <div className="detail-shell mx-auto mt-6 w-full max-w-137 pb-10 mobile:mt-4">
       <nav aria-label="Activity navigation" className="mb-3 flex items-center justify-between gap-4 text-sm text-muted-foreground">
         <Link className="inline-flex min-h-11 items-center gap-1.5 rounded-sm hover:text-foreground hover:underline underline-offset-4"
-          href="/?tab=activity" scroll={false} onNavigate={() => selectEnvironment(environment)}>
+          href="/?tab=activity" scroll={false} onNavigate={() => { selectEnvironment(environment); onLeave?.(); }}>
           <ArrowLeft size={16} aria-hidden="true" />Activity
         </Link>
-        <Link className="inline-flex min-h-11 items-center gap-1.5 rounded-sm hover:text-foreground hover:underline underline-offset-4" href="/">
+        <Link className="inline-flex min-h-11 items-center gap-1.5 rounded-sm hover:text-foreground hover:underline underline-offset-4" href="/" onNavigate={onLeave}>
           New transfer<Plus size={16} aria-hidden="true" />
         </Link>
       </nav>

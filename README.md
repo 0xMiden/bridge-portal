@@ -40,9 +40,8 @@ universal adapter so NEAR can share the wallet modal.
 To deposit BTC, connect a mainnet wallet that supports direct Bitcoin payments
 and approve the quoted satoshi amount. To withdraw wBTC to that account, approve the
 Miden deposit in Bread. The portal saves the receipt before either wallet prompt
-and resumes tracking after reload. Older receipts retain their signed asset IDs.
-The [NEAR Intents asset registry](src/config/near/config.ts) selects the active
-release for new quotes and retains earlier asset bindings for receipt recovery.
+and resumes tracking after reload. Quotes and receipts use the same pinned
+[NEAR Intents asset registry](src/config/near/mainnet.json).
 
 The [Reown Bitcoin adapter patch](patches/@reown+appkit-adapter-bitcoin+1.8.20.patch)
 passes integer satoshis to UniSat, checks the wallet's active chain and keeps
@@ -207,11 +206,12 @@ GitHub branch or regenerate metadata. Updating contracts, supported tokens or
 route-disable switches requires a new portal deployment. Upstream wallet-config
 changes do not automatically alter a running portal.
 
-Each transfer saves its original assets and validated bridge configuration in
-its receipt. Recovery uses that context after a deployment changes or removes a
-route. Current receipts use `miden.bridge.ui.activities.v3`. The portal also reads
-v2 receipts and preserves old NEAR funding claims when it opens. An older tab
-can continue updating its own history during a rollout. Status APIs accept bounded recovery payloads and validate network,
+Each receipt saves its original assets and validated bridge configuration.
+Circle, Epoch and Agglayer use that context for recovery after a route changes.
+NEAR verifies the signed quote against the pinned pair and continues tracking
+when new transfers are paused. New receipts use `miden.bridge.ui.activities.v3`.
+Existing Circle, Epoch and Agglayer receipts remain readable from `miden.bridge.ui.activities.v2`.
+Status APIs accept bounded recovery payloads and validate network,
 chain, domain and approved service roots. New Circle quote/validation requests
 must match the server's bundled configuration and an enabled direction; a stale
 client is asked to reload and review again. On-chain preflight checks still run

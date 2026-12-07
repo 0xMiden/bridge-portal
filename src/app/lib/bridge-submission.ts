@@ -55,6 +55,7 @@ export async function submitBridgeTransfer(
   }
 
   let recorded: Activity | undefined;
+  let receiptNavigation: Promise<void> | undefined;
   const update = (patch: Partial<Activity>) => {
     if (!recorded) return;
     recorded = effects.activities.patch(recorded.id, patch) ?? recorded;
@@ -121,7 +122,7 @@ export async function submitBridgeTransfer(
       persist: async patch => {
         if (!effects.activities.get || !effects.activities.sync) throw new Error("Receipt storage is unavailable. Do not submit this transfer.");
         const firstSave = !recorded;
-        if (!recorded) recorded = effects.activities.record(createActivity(route, input.amount, patch));
+        if (!recorded) recorded = (await effects.activities.record(createActivity(route, input.amount, patch))).activity;
         else update(patch);
         recorded = await saveReceipt(recorded.id);
         if (firstSave) effects.navigate(`/activity/${recorded.id}`);
@@ -134,11 +135,15 @@ export async function submitBridgeTransfer(
       record: (patch) => {
         if (recorded) {
           update(patch);
-          return recorded;
+          return;
         }
-        recorded = effects.activities.record(createActivity(route, input.amount, patch));
-        effects.navigate(`/activity/${recorded.id}`);
-        return recorded;
+        recorded = createActivity(route, input.amount, patch);
+        // Wallet and solver callbacks can be synchronous. Open the receipt after
+        // its write settles, while the provider can continue observing the transfer.
+        receiptNavigation = effects.activities.record(recorded).then(({ activity, unsavedChanges }) => {
+          if (unsavedChanges) effects.showUnsavedReceipt(activity.id);
+          else effects.navigate(`/activity/${activity.id}`);
+        });
       },
     });
   } catch (error) {
@@ -152,6 +157,7 @@ export async function submitBridgeTransfer(
         : errorMessage(error),
     );
   } finally {
+    await receiptNavigation;
     effects.onSubmittingChange(false);
     effects.onPhaseChange("");
   }

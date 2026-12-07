@@ -59,11 +59,11 @@ export const nearStatusResponseSchema = z.object({
 
 export const nearOperationSchema = z.object({
   quote: nearQuoteSchema,
-  submission: z.enum(["prepared", "awaiting_deposit", "attempted", "not_sent", "declined", "accepted", "confirmed"]),
+  submission: z.enum(["prepared", "attempted", "not_sent", "declined", "accepted", "confirmed"]),
   fundingIssue: z.literal("leather_signing_account").optional(),
   status: nearStatusSchema,
   notification: z.enum(["pending", "sent"]),
-  // Legacy receipts have no retry time. Null closes automatic notification attempts.
+  // A timestamp schedules the single notification retry. Null closes it.
   notificationRetryAt: z.number().int().nonnegative().nullable().optional(),
   signedAttempt: nearSignedAttemptSchema.optional().catch(undefined),
   sourceOutcome: z.object({ hash: nearTransactionHash, status: z.enum(["confirmed", "failed", "expired"]) }).optional(),

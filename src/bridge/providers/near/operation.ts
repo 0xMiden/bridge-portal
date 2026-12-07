@@ -4,7 +4,7 @@ import { isEvmAsset } from "../../core/assets";
 import { shortAddress } from "../../../wallets/identity";
 import { formatUnits } from "viem";
 
-const submissionOrder = { prepared: 0, awaiting_deposit: 1, attempted: 1, not_sent: 2, declined: 2, accepted: 3, confirmed: 4 };
+const submissionOrder = { prepared: 0, attempted: 1, not_sent: 2, declined: 2, accepted: 3, confirmed: 4 };
 const statusOrder = { PENDING_DEPOSIT: 0, KNOWN_DEPOSIT_TX: 1, INCOMPLETE_DEPOSIT: 2, PROCESSING: 3, SUCCESS: 4, REFUNDED: 4, FAILED: 4 };
 
 export function awaitsNearDeposit(status: NearStatus) {

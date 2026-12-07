@@ -103,7 +103,7 @@ function setup(overrides: Partial<TransferSubmission> = {}) {
     onSubmittingChange: vi.fn(),
     onPhaseChange: vi.fn(),
     activities: new ActivityStore(activityPersistence),
-    navigate: vi.fn(),
+    showUnsavedReceipt: vi.fn(), navigate: vi.fn(),
   };
   effects.activities.sync();
   return { input, effects, evmRequest };
@@ -244,6 +244,32 @@ describe("submission validation", () => {
 });
 
 describe("Agglayer submission", () => {
+  it("can reload a broadcast deposit from storage as soon as its receipt opens", async () => {
+    const { input, effects, evmRequest } = setup({ routeId: "agglayer-eth-to-miden" });
+    evmRequest.mockImplementation(async ({ method }) => method === "eth_accounts"
+      ? [EVM_ADDRESS] : method === "eth_sendTransaction" ? TX_HASH : SEPOLIA_NETWORK.chainHex);
+    const lock = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    vi.stubGlobal("navigator", { locks: { request: (_key: string, commit: () => boolean) => {
+      waiting.resolve();
+      return lock.promise.then(commit);
+    } } });
+    let restored: Activity | undefined;
+    effects.navigate.mockImplementation((path: string) => {
+      restored = loadStoredActivities().find(activity => path === `/activity/${activity.id}`);
+    });
+
+    const transfer = submitBridgeTransfer(input, effects);
+    await waiting.promise;
+    const openedWhileLocked = effects.navigate.mock.calls.length;
+    lock.resolve();
+    await transfer;
+
+    expect(openedWhileLocked).toBe(0);
+    expect(effects.navigate).toHaveBeenCalledOnce();
+    expect(restored).toMatchObject({ provider: "agglayer", sourceTxHash: TX_HASH });
+  });
+
   it("preserves history and clears progress when the Sepolia deposit is rejected", async () => {
     const { input, effects, evmRequest } = setup({ routeId: "agglayer-eth-to-miden" });
     evmRequest.mockImplementation(async ({ method }) => {
@@ -263,7 +289,7 @@ describe("Agglayer submission", () => {
 
 describe("Epoch activity lifecycle", () => {
   it.each(["full", "blocked reads", "blocked access", "corrupted"] as const)(
-    "opens and updates the acknowledged receipt when local storage is %s",
+    "keeps the acknowledged receipt available in place when local storage is %s",
     async (failure) => {
       const { input, effects } = setup();
       if (failure === "full") {
@@ -277,9 +303,9 @@ describe("Epoch activity lifecycle", () => {
       }
       const published = vi.fn();
       effects.activities.subscribe(() => published(effects.activities.getSnapshot().receipts.map(receipt => receipt.activity)));
-      let receiptAtNavigation: Activity | undefined;
-      effects.navigate.mockImplementation((path: string) => {
-        receiptAtNavigation = effects.activities.getSnapshot().receipts.map(receipt => receipt.activity).find(activity => path === `/activity/${activity.id}`);
+      let unsaved: Activity | undefined;
+      effects.showUnsavedReceipt.mockImplementation((id: string) => {
+        unsaved = effects.activities.get(id)?.activity;
       });
       vi.mocked(runEpochTransfer).mockImplementation(async ({ onSubmitted }) => {
         onSubmitted!({ sourceTxHash: TX_HASH });
@@ -288,17 +314,18 @@ describe("Epoch activity lifecycle", () => {
 
       await submitBridgeTransfer(input, effects);
 
-      expect(effects.navigate).toHaveBeenCalledOnce();
-      expect(receiptAtNavigation).toMatchObject({ status: "source_finality", sourceTxHash: TX_HASH, midenAccount: MIDEN_ACCOUNT, evmAddress: EVM_ADDRESS, routeSnapshot: findBridgeRoute(input.routeId) });
+      expect(effects.navigate).not.toHaveBeenCalled();
+      expect(effects.showUnsavedReceipt).toHaveBeenCalledOnce();
+      expect(unsaved).toMatchObject({ status: "source_finality", sourceTxHash: TX_HASH, midenAccount: MIDEN_ACCOUNT, evmAddress: EVM_ADDRESS, routeSnapshot: findBridgeRoute(input.routeId) });
       const activities: Activity[] = published.mock.lastCall![0];
       expect(activities).toMatchObject([
-        { id: receiptAtNavigation!.id, epochIntentNonce: "42", receivedAmount: "0.12", sourceTxHash: TX_HASH }, history,
+        { id: unsaved!.id, epochIntentNonce: "42", receivedAmount: "0.12", sourceTxHash: TX_HASH }, history,
       ]);
       expect(effects.activities.getSnapshot().receipts.map(receipt => receipt.activity)).toEqual(activities);
       expect(activities.every(activity => activity.environment === "testnet")).toBe(true);
       // The receipt monitor must be able to merge progress after navigation too.
-      effects.activities.patch(receiptAtNavigation!.id, { status: "complete", destinationTxHash: "0xarrival" });
-      effects.activities.patch(receiptAtNavigation!.id, { status: "source_finality", sourceTxHash: undefined });
+      effects.activities.patch(unsaved!.id, { status: "complete", destinationTxHash: "0xarrival" });
+      effects.activities.patch(unsaved!.id, { status: "source_finality", sourceTxHash: undefined });
       expect(effects.activities.getSnapshot().receipts.map(receipt => receipt.activity)[0]).toMatchObject({ status: "complete", destinationTxHash: "0xarrival", sourceTxHash: TX_HASH, epochIntentNonce: "42" });
       expect(effects.onError).not.toHaveBeenCalled();
       expect(effects.onSubmittingChange).toHaveBeenLastCalledWith(false);

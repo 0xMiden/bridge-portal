@@ -8,7 +8,6 @@ import { POST as deposit } from "./deposit/submit/route";
 import { nearTestInput, nearReceiveInput, bitcoinReceiveInput, nearQuoteFixture, nearStatus, nearTxHash, nearDestinationHash } from "../../../../test/near-quotes";
 import { verifyQuoteSignature } from "@defuse-protocol/one-click-sdk-typescript";
 import * as configs from "../../../config/bridge-config";
-import { nearConfig } from "../../../config/near/config";
 import bitcoinQuotes from "../../../../test/fixtures/near-bitcoin.json";
 import solanaQuotes from "../../../../test/fixtures/near-solana.json";
 import { nearQuoteSchema } from "../../../bridge/providers/near/schema";
@@ -27,9 +26,9 @@ beforeEach(() => { fetcher.mockReset(); vi.mocked(verifyQuoteSignature).mockRetu
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 it.each([
-  ["usdcx", "usdc", "nep141:pol-0x3c499c542cef5e3811e1192ce70d8cc03d5c3359.omdep.near", "nep245:v2_1.omni.hot.tg:137_qiStmoQJDQPTebaPjgx5VBxZv6L"],
-  ["usdt", "usdt", "nep141:pol-0xc2132d05d31c914a87c6611c10748aeb04b58e8f.omdep.near", "nep245:v2_1.omni.hot.tg:137_3hpYoaLtt8MP1Z2GH1U473DMRKgr"],
-])("uses the current Polygon %s asset in either direction and tracks its retired pin", async (miden, token, active, retired) => {
+  ["usdcx", "usdc", "nep141:pol-0x3c499c542cef5e3811e1192ce70d8cc03d5c3359.omdep.near"],
+  ["usdt", "usdt", "nep141:pol-0xc2132d05d31c914a87c6611c10748aeb04b58e8f.omdep.near"],
+])("uses the pinned Polygon %s asset in either direction", async (miden, token, active) => {
   vi.useFakeTimers();
   for (const mode of ["send", "receive"] as const) {
     const routeId = mode === "send" ? `mainnet:near-miden-${miden}-to-polygon-${token}` : `mainnet:near-polygon-${token}-to-miden-${miden}`;
@@ -38,29 +37,7 @@ it.each([
     fetcher.mockResolvedValueOnce(Response.json(nearQuoteFixture(input, true)));
     expect((await preview(request(input))).status).toBe(200);
     expect((await outgoing(...fetcher.mock.lastCall!).json())[field]).toBe(active);
-    const old = nearQuoteFixture(input);
-    old.quoteRequest[field] = retired;
-    expect((await prepare(request({ ...input, quote: old }))).status).toBe(400);
-    fetcher.mockResolvedValueOnce(Response.json(nearStatus(old)));
-    expect((await status(request({ routeId, quote: old }))).status).toBe(200);
   }
-});
-
-it("recovers a signed receipt and its notification after the route leaves the active catalog", async () => {
-  const routeId = bitcoinReceiveInput.routeId;
-  const quote = nearQuoteSchema.parse(bitcoinQuotes.receive.prepared);
-  const actual = await vi.importActual<typeof import("@defuse-protocol/one-click-sdk-typescript")>("@defuse-protocol/one-click-sdk-typescript");
-  vi.mocked(verifyQuoteSignature).mockImplementation(actual.verifyQuoteSignature);
-  const routes = nearConfig.routes;
-  nearConfig.routes = routes.filter(pair => pair.receiveId !== routeId);
-  try {
-    expect((await prepare(request(bitcoinReceiveInput))).status).toBe(400);
-    fetcher.mockImplementation(async () => Response.json(nearStatus(quote)));
-    expect((await status(request({ routeId, quote }))).status).toBe(200);
-    expect((await deposit(request({ routeId, quote, txHash: "ab".repeat(32) }))).status).toBe(200);
-    expect((await status(request({ routeId: nearReceiveInput.routeId, quote }))).status).toBe(400);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-  } finally { nearConfig.routes = routes; }
 });
 
 it("pins exact input, source decimals and chain direction while keeping the API credential server-side", async () => {
@@ -75,8 +52,7 @@ it("pins exact input, source decimals and chain direction while keeping the API 
     return Response.json(nearQuoteFixture(nearTestInput, true, response.quote));
   });
   vi.useFakeTimers();
-  const { externalAddress, ...legacyInput } = nearTestInput;
-  const response = await preview(request({ ...legacyInput, evmAddress: externalAddress }));
+  const response = await preview(request(nearTestInput));
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(await response.text()).not.toContain("private-partner-key");
@@ -136,9 +112,6 @@ it.each([nearTestInput, nearReceiveInput])("prepares once for $mode by default; 
   expect((await prepare(request(input))).status).toBe(200);
   expect((await outgoing(...fetcher.mock.calls[0]).json()).dry).toBe(false);
   expect((await prepare(request({ ...input, quote: prepared }))).status).toBe(200);
-  // An already-open review keeps its original signed wait policy after an update.
-  const legacy = nearQuoteFixture(input, false, {}, 10_000);
-  expect((await prepare(request({ ...input, quote: legacy }))).status).toBe(200);
   expect(fetcher).toHaveBeenCalledTimes(1);
   const paused = structuredClone(configs.currentBridgeConfig("mainnet"));
   paused.document.features[input.mode === "send" ? "bridgeOut" : "bridgeIn"] = false;
@@ -300,9 +273,9 @@ it.each(["receive", "send"] as const)("prepares Bitcoin %s with current asset ID
 });
 
 it.each([
-  ["mainnet:near-bitcoin-btc-to-miden-wbtc", bitcoinQuotes.receive.legacy, "ab".repeat(32)],
-  ["mainnet:near-miden-wbtc-to-bitcoin-btc", bitcoinQuotes.send.legacy, nearTxHash],
-] as const)("tracks and notifies an expired legacy Bitcoin receipt for %s with its original signed terms", async (routeId, quote, txHash) => {
+  ["mainnet:near-bitcoin-btc-to-miden-wbtc", bitcoinQuotes.receive.prepared, "ab".repeat(32)],
+  ["mainnet:near-miden-wbtc-to-bitcoin-btc", bitcoinQuotes.send.prepared, nearTxHash],
+] as const)("tracks and notifies an expired Bitcoin receipt for %s with its original signed terms", async (routeId, quote, txHash) => {
   const sdk = await vi.importActual<typeof import("@defuse-protocol/one-click-sdk-typescript")>("@defuse-protocol/one-click-sdk-typescript");
   vi.mocked(verifyQuoteSignature).mockImplementation(sdk.verifyQuoteSignature);
   vi.useFakeTimers(); vi.setSystemTime(Date.parse(quote.timestamp) + 7 * 86_400_000);
@@ -319,7 +292,7 @@ it.each([
 it.each([
   { destinationAsset: "nep141:miden-0x419f8f4bff72959132aa7cea15a4c1.omft.near" },
   { originAsset: "nep141:btc.omft.near" },
-])("rejects unsupported legacy Bitcoin receipt aliases even after signature verification: %j", async patch => {
+])("rejects unlisted Bitcoin asset IDs even after signature verification: %j", async patch => {
   const quote = nearQuoteFixture(bitcoinReceiveInput);
   Object.assign(quote.quoteRequest, patch);
   expect((await status(request({ routeId: bitcoinReceiveInput.routeId, quote }))).status).toBe(400);
@@ -339,7 +312,7 @@ it.each([
 it.each([
   "mainnet:near-miden-wsol-to-solana-sol",
   "mainnet:near-miden-usdcx-to-solana-usdc",
-])("rejects Solana output above u64 when preparing fresh and executable quotes: %s", async routeId => {
+])("rejects Solana output above u64 in quotes and receipts: %s", async routeId => {
   vi.useFakeTimers();
   const input = { ...nearTestInput, routeId, externalAddress: solanaQuotes.send.prepared.quoteRequest.recipient };
   const limit = (1n << 64n) - 1n;
@@ -354,8 +327,8 @@ it.each([
   fetcher.mockResolvedValueOnce(Response.json(nearQuoteFixture(input, true, { amountOut })));
   expect((await preview(request(input))).status).toBe(502);
 
-  fetcher.mockResolvedValueOnce(Response.json(nearStatus(overflow)));
-  expect((await status(request({ routeId, quote: overflow }))).status).toBe(200);
+  expect((await status(request({ routeId, quote: overflow }))).status).toBe(400);
+  expect(fetcher).toHaveBeenCalledOnce();
 });
 
 it.each([

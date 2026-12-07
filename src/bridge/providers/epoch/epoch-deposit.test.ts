@@ -148,7 +148,7 @@ function setup(mode: "sequential" | "batch" | "rejected", health: unknown = epoc
     quote: { kind: "epoch", received: formatUnits(918687n, selected.destination.decimals), validity: { kind: "time", expiresAt: Date.now() + 60000 },
       request: { routeId: selected.id, recovery: selected.recovery, amount: "1", externalAddress: SPONSOR, midenAccount: MIDEN } },
   };
-  const effects = { openExternalWallet: vi.fn(), verifyBalanceCap: vi.fn(async () => {}), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(), activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
+  const effects = { openExternalWallet: vi.fn(), verifyBalanceCap: vi.fn(async () => {}), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(), activities: new ActivityStore(activityPersistence), showUnsavedReceipt: vi.fn(), navigate: vi.fn() };
   return { input, effects, allocation, sent, approvals, beforeConfirmation, allocationEvidence: () => ({ activities: beforeAllocation, claimHash }) };
 }
 

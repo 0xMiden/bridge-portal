@@ -114,7 +114,7 @@ function setup(beforeSign?: (request: number) => Promise<void>) {
   };
   const effects = { openExternalWallet: vi.fn(), verifyBalanceCap: vi.fn().mockResolvedValue(undefined),
     onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(),
-    activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
+    activities: new ActivityStore(activityPersistence), showUnsavedReceipt: vi.fn(), navigate: vi.fn() };
   return {
     chain, effects, first, firstHash, signed,
     submit: (quote = first) => submitBridgeTransfer(makeInput(quote), effects),
@@ -170,9 +170,6 @@ it.each([regularRpc, archivalRpc])("saves finality from %s before allowing anoth
   const test = setup();
   await test.submit();
   const [saved] = loadStoredActivities();
-  const { quote, submission, status, notification } = saved.near!;
-  // An older portal saved the hash without the signing metadata.
-  saveActivities([{ ...saved, near: { quote, submission, status, notification } }]);
   test.reload();
   await test.submit(test.second);
   expect(test.signed).toHaveLength(1);

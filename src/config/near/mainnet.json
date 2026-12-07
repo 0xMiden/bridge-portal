@@ -1,12 +1,13 @@
 {
   "version": 1,
   "environment": "mainnet",
-  "evidenceDate": "2026-11-10",
+  "evidenceDate": "2026-12-02",
   "funding": {
     "noteType": "public",
-    "script": "p2id",
+    "script": "p2ide",
     "discovery": "recipient-tag",
-    "memo": "none"
+    "memo": "none",
+    "reclaimBlocks": 5200
   },
   "routes": [
     {
@@ -249,7 +250,7 @@
         "symbol": "USDT",
         "decimals": 6,
         "address": "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
-        "assetId": "nep245:v2_1.omni.hot.tg:137_3hpYoaLtt8MP1Z2GH1U473DMRKgr",
+        "assetId": "nep141:pol-0xc2132d05d31c914a87c6611c10748aeb04b58e8f.omdep.near",
         "logo": "/asset-logos/usdt.svg"
       }
     },
@@ -271,7 +272,7 @@
         "symbol": "USDC",
         "decimals": 6,
         "address": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
-        "assetId": "nep245:v2_1.omni.hot.tg:137_qiStmoQJDQPTebaPjgx5VBxZv6L",
+        "assetId": "nep141:pol-0x3c499c542cef5e3811e1192ce70d8cc03d5c3359.omdep.near",
         "logo": "/asset-logos/usdc.svg"
       }
     },
@@ -316,6 +317,185 @@
         "decimals": 8,
         "assetId": "1cs_v1:btc:native:coin",
         "logo": "/asset-logos/bitcoin.svg"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-wsol-to-solana-sol",
+      "receiveId": "mainnet:near-solana-sol-to-miden-wsol",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "WSOL",
+        "logo": "/asset-logos/sol.svg",
+        "decimals": 8,
+        "faucetId": "0xf4f3dd3678997811522164320be4be",
+        "assetId": "nep141:miden-0xf4f3dd3678997811522164320be4be.omft.near"
+      },
+      "destination": {
+        "network": "solana",
+        "kind": "native",
+        "symbol": "SOL",
+        "decimals": 9,
+        "assetId": "nep141:sol.omft.near",
+        "logo": "/asset-logos/sol.svg"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-usdcx-to-solana-usdc",
+      "receiveId": "mainnet:near-solana-usdc-to-miden-usdcx",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "USDCx",
+        "logo": "/asset-logos/usdc.svg",
+        "decimals": 6,
+        "faucetId": "0xe69e6ca6e39df1b10c1e5399399feb",
+        "assetId": "nep141:miden-0xe69e6ca6e39df1b10c1e5399399feb.omft.near"
+      },
+      "destination": {
+        "network": "solana",
+        "kind": "spl",
+        "symbol": "USDC",
+        "decimals": 6,
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "assetId": "nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near",
+        "logo": "/asset-logos/usdc.svg"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-usdt-to-solana-usdt",
+      "receiveId": "mainnet:near-solana-usdt-to-miden-usdt",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "USDT",
+        "logo": "/asset-logos/usdt.svg",
+        "name": "Tether USD",
+        "decimals": 6,
+        "faucetId": "0x5cb79d29507d3ad17bb6dc60279e89",
+        "assetId": "nep141:miden-0x5cb79d29507d3ad17bb6dc60279e89.omft.near"
+      },
+      "destination": {
+        "network": "solana",
+        "kind": "spl",
+        "symbol": "USDT",
+        "decimals": 6,
+        "mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+        "assetId": "nep141:sol-c800a4bd850783ccb82c2b2c7e84175443606352.omft.near",
+        "logo": "/asset-logos/usdt.svg"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-wbtc-to-solana-xbtc",
+      "receiveId": "mainnet:near-solana-xbtc-to-miden-wbtc",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "wBTC",
+        "logo": "/asset-logos/wbtc.svg",
+        "name": "Wrapped BTC",
+        "decimals": 8,
+        "faucetId": "0x3084d3c389ececd15fda9770d18c8a",
+        "assetId": "nep141:miden-0x3084d3c389ececd15fda9770d18c8a.omft.near"
+      },
+      "destination": {
+        "network": "solana",
+        "kind": "spl",
+        "symbol": "xBTC",
+        "decimals": 8,
+        "mint": "CtzPWv73Sn1dMGVU3ZtLv9yWSyUAanBni19YWDaznnkn",
+        "assetId": "nep141:sol-91914f13d3b54f8126a2824d71632d4b078d7403.omft.near",
+        "logo": "/asset-logos/wbtc.svg"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-usdcx-to-near-usdc",
+      "receiveId": "mainnet:near-near-usdc-to-miden-usdcx",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "USDCx",
+        "logo": "/asset-logos/usdc.svg",
+        "decimals": 6,
+        "faucetId": "0xe69e6ca6e39df1b10c1e5399399feb",
+        "assetId": "nep141:miden-0xe69e6ca6e39df1b10c1e5399399feb.omft.near"
+      },
+      "destination": {
+        "network": "near",
+        "kind": "nep141",
+        "symbol": "USDC",
+        "decimals": 6,
+        "contractId": "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1",
+        "logo": "/asset-logos/usdc.svg",
+        "assetId": "nep141:17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-usdt-to-near-usdt",
+      "receiveId": "mainnet:near-near-usdt-to-miden-usdt",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "USDT",
+        "logo": "/asset-logos/usdt.svg",
+        "name": "Tether USD",
+        "decimals": 6,
+        "faucetId": "0x5cb79d29507d3ad17bb6dc60279e89",
+        "assetId": "nep141:miden-0x5cb79d29507d3ad17bb6dc60279e89.omft.near"
+      },
+      "destination": {
+        "network": "near",
+        "kind": "nep141",
+        "symbol": "USDT",
+        "decimals": 6,
+        "contractId": "usdt.tether-token.near",
+        "logo": "/asset-logos/usdt.svg",
+        "assetId": "nep141:usdt.tether-token.near"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-wbtc-to-near-wbtc",
+      "receiveId": "mainnet:near-near-wbtc-to-miden-wbtc",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "wBTC",
+        "logo": "/asset-logos/wbtc.svg",
+        "name": "Wrapped BTC",
+        "decimals": 8,
+        "faucetId": "0x3084d3c389ececd15fda9770d18c8a",
+        "assetId": "nep141:miden-0x3084d3c389ececd15fda9770d18c8a.omft.near"
+      },
+      "destination": {
+        "network": "near",
+        "kind": "nep141",
+        "symbol": "wBTC",
+        "decimals": 8,
+        "contractId": "2260fac5e5542a773aa44fbcfedf7c193bc2c599.factory.bridge.near",
+        "logo": "/asset-logos/wbtc.svg",
+        "assetId": "nep141:2260fac5e5542a773aa44fbcfedf7c193bc2c599.factory.bridge.near"
+      }
+    },
+    {
+      "id": "mainnet:near-miden-eth-to-near-eth",
+      "receiveId": "mainnet:near-near-eth-to-miden-eth",
+      "source": {
+        "network": "miden-mainnet",
+        "kind": "miden",
+        "symbol": "ETH",
+        "logo": "/asset-logos/ethereum.svg",
+        "faucetId": "0x419f8f4bff72959132aa7cea15a4c1",
+        "decimals": 8,
+        "assetId": "nep141:miden-0x419f8f4bff72959132aa7cea15a4c1.omft.near"
+      },
+      "destination": {
+        "network": "near",
+        "kind": "nep141",
+        "symbol": "ETH",
+        "decimals": 18,
+        "contractId": "eth.bridge.near",
+        "logo": "/asset-logos/ethereum.svg",
+        "assetId": "nep141:eth.bridge.near"
       }
     }
   ]

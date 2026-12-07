@@ -79,7 +79,7 @@ function setup(bitcoin = false) {
     midenWallet: { connected: true, address: nearTestInput.midenAccount, assertAccount: vi.fn(), requestAssets, requestTransaction, waitForTransaction },
   };
   const effects = { openExternalWallet: vi.fn(), onError: vi.fn(), onSubmittingChange: vi.fn(), onPhaseChange: vi.fn(),
-    activities: new ActivityStore(activityPersistence), navigate: vi.fn() };
+    activities: new ActivityStore(activityPersistence), showUnsavedReceipt: vi.fn(), navigate: vi.fn() };
   effects.activities.sync();
   fetcher.mockImplementation(async path => String(path).endsWith("prepare") ? Response.json(quote) : Response.json(nearStatus(quote)));
   return { input, effects, quote, requestTransaction, waitForTransaction, requestAssets, evmRequest, assertBitcoinAccount };
