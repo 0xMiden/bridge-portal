@@ -2,6 +2,7 @@ import type { SourceTransaction } from "../evm/source-transaction";
 import type { ActivityStatus } from "./activity-status";
 import type { BridgeRoute } from "./routes";
 import type { BridgeEnvironment } from "../../config/environment";
+import type { WithdrawalAttempt } from "../providers/xreserve/withdrawal-attempt";
 
 export type BridgeProvider = "agglayer" | "epoch" | "xreserve" | "near";
 export const flowModes = ["receive", "send"] as const;
@@ -55,6 +56,7 @@ export type BridgeActivity = {
   epochSponsor?: string;
   /** Compact collateral evidence survives an allocator error or lost response. */
   epochDepositId?: string;
+  epochCompactAddress?: string;
   epochClaimHash?: string;
   epochDepositConfirmed?: boolean;
   epochError?: string;
@@ -66,6 +68,8 @@ export type BridgeActivity = {
   xreserveStatus?: "submitted" | "confirmed" | "attested" | "delivered" | "reverted" | "cancelled" | "replaced";
   xreserveNoteId?: string;
   xreserveBurnStatus?: "pending" | "consuming" | "confirmed" | "discarded";
+  /** One Miden mapping revision and the Circle evidence for that withdrawal ID. */
+  xreserveWithdrawal?: WithdrawalAttempt;
   xreserveWalletRequestId?: string;
   xreserveWithdrawalFeeEstimate?: string;
   xreserveWithdrawalReceivedEstimate?: string;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { receiptRouteSchema } from "../../bridge/core/receipt-route";
+import { restoreWithdrawalProgress } from "../../bridge/providers/xreserve/withdrawal-attempt";
 import { bridgeProviders } from "../../bridge/providers/registry";
 import { applyActivityPatch, normalizeActivityState, type ActivityPersistence } from "../../bridge/activity";
 import { activityStartedAt } from "../../bridge/core/rules";
@@ -80,6 +81,9 @@ export function saveStoredMode(mode: FlowMode, environment: BridgeEnvironment = 
 }
 
 function normalizeActivity(activity: Activity): Activity {
+  if (activity.provider === "xreserve" && activity.mode === "send") {
+    activity = restoreWithdrawalProgress(activity);
+  }
   // Address-only matching could pin a previous exit and permanently mark a new
   // withdrawal complete. Discard those unbound observations before the terminal
   // state merger runs; the monitor recovers this transaction's output commitments.

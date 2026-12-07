@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { DEMO_ACTIVITIES } from "./activity-demo";
 import { activityDetailFor } from "./activity-detail-presentation";
+import { createActivity } from "./bridge-presentation";
+import { findBridgeRoute } from "../../bridge/core/routes";
 test("a failed destination on a receive route marks delivery processing failed", () => {
   const { progress } = activityDetailFor({ ...DEMO_ACTIVITIES["demo-agglayer-receive"], status: "failed", failureLeg: "destination" });
   if (progress.kind !== "tracked") throw new Error("Expected tracked progress");
@@ -44,16 +46,15 @@ test.each(["agglayer", "xreserve"] as const)(
     expect(model.receipt.status?.label).toBe("Delivered");
   },
 );
-test.each(["pending", "consuming", "confirmed"] as const)("a %s withdrawal burn stays manual until payout is verified", (xreserveBurnStatus) => {
-  const model = activityDetailFor({
-    ...DEMO_ACTIVITIES["demo-epoch-send"],
-    provider: "xreserve",
+test.each(["pending", "consuming", "confirmed"] as const)("a %s burn alone keeps the USDC payout pending", (xreserveBurnStatus) => {
+  const noteId = `0x${"bc".repeat(32)}`;
+  const model = activityDetailFor(createActivity(findBridgeRoute("xreserve-usdc-to-arc")!, "2", {
     status: "source_finality",
-    xreserveNoteId: "burn-note",
+    xreserveNoteId: noteId,
     xreserveBurnStatus,
-  });
-  expect(model.progress).toMatchObject({ kind: "manual", reference: { label: "Burn note ID", value: "burn-note" } });
-  expect(model.receipt.status?.label).toBe("Withdrawal submitted");
+  }));
+  expect(model.progress).toMatchObject({ kind: "tracked", live: true, canRefresh: true, reference: { label: "Burn note ID", value: noteId } });
+  expect(model.receipt.status?.label).toBe("Waiting for withdrawal ID");
   expect(model.guidance).toBeNull();
   expect(model.canCopyDiagnostics).toBe(true);
 });

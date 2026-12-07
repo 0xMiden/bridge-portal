@@ -40,7 +40,8 @@ export function useActivityTracking(id: string) {
         if (controller.signal.aborted) return;
         if (observation) {
           // Patch the newest receipt, never the snapshot captured before the request.
-          store.patch(id, observation.patch);
+          if (Object.keys(observation.patch).length) store.patch(id, observation.patch);
+          else if (store.get(id)?.unsavedChanges) store.sync();
           setView({
             id,
             monitorError: observation.warning ?? "",

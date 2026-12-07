@@ -33,11 +33,10 @@ export function activityDetailFor(activity: Activity) {
         details.fee === undefined
           ? { label: quote.fees.label, value: quote.bridgeFee }
           : providerFee(quote.fees, details.fee, activity.asset, quote.asset),
-      receivedLabel: presentation.status === "refunded" ? (activity.mode === "send" ? "Destination delivery" : "Miden delivery") : complete
-        ? "Received"
-        : quote.fees.estimated
-          ? "Estimated received"
-          : "Expected",
+      receivedLabel: presentation.status === "refunded"
+        ? (activity.mode === "send" ? "Destination delivery" : "Miden delivery")
+        : quote.fees.estimated && (!complete || !activity.receivedAmount)
+          ? "Estimated received" : complete ? "Received" : "Expected",
       tracked: !untracked,
       sourceLink: sourceExplorer(receiptActivity),
       destinationLink: destinationExplorer(receiptActivity),
@@ -49,7 +48,7 @@ export function activityDetailFor(activity: Activity) {
       pending: !complete,
       status: complete && !delivered ? undefined : { label, tone: statusTone(presentation.status, activity) },
     },
-    announcement: untracked || delivered ? presentation.headline : `${label}. ${presentation.headline}`,
+    announcement: label === presentation.headline || delivered ? presentation.headline : `${label}. ${presentation.headline}`,
     progress: presentation.progress,
     guidance: presentation.guidance,
     canCopyDiagnostics: !complete,

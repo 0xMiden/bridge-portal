@@ -21,18 +21,21 @@ export function normalizeActivityState<T extends BridgeActivity>(activity: T): T
 /** Merge observations without allowing stale polls to regress a terminal transfer. */
 export function applyActivityPatch(activity: Activity, patch: Partial<Activity>, observedAt = Date.now()): Activity {
   if (patch.near) patch = mergeNearActivityPatch(activity, patch);
-  const previous = activityState(activity);
+  const direction = directionFor(activity);
   const observed = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
+  const merged = { ...activity, ...observed, updatedAt: observedAt };
+  const progress = direction.reconcileProgress?.(activity, patch);
+  if (progress) return stampLegTimes(normalizeActivityState({ ...merged, ...progress }), observedAt);
+  const previous = activityState(activity);
   // The NEAR merger alone decides when newer evidence reopens a failed receipt.
   const reopenedNear = activity.near?.status === "FAILED" && patch.near && patch.near.status !== "FAILED";
-  let next = normalizeActivityState({ ...activity, ...observed,
-    ...(reopenedNear ? { failureLeg: undefined } : {}), updatedAt: observedAt });
+  let next = normalizeActivityState(reopenedNear ? { ...merged, failureLeg: undefined } : merged);
   const settled = !reopenedNear && (previous.status === "complete" || previous.status === "failed" || previous.status === "refunded");
   const incoming = activityState(next);
   const stale = !reopenedNear && incoming.status !== "failed" && incoming.status !== "complete" && incoming.order < previous.order;
   if (settled || stale) {
     // Preserve the current phase while accepting late identifiers and other metadata.
-    const phase = Object.fromEntries(directionFor(activity).phaseFields.map((key) => [key, activity[key]]));
+    const phase = Object.fromEntries(direction.phaseFields.map((key) => [key, activity[key]]));
     next = { ...next, ...phase, status: previous.status, eta: activity.eta };
   }
   return stampLegTimes(next, observedAt);
@@ -108,8 +111,8 @@ export class ActivityStore {
 
   /** Restore history and replay only unsaved changes onto the latest durable rows. */
   sync = (fundingId?: string, nearAccount?: string): boolean | Promise<boolean> => {
-    // Read inside the lock. A queued writer must merge against the previous
-    // writer's committed history, including transfers from other providers.
+    if (!fundingId && !this.snapshot.receipts.some(receipt => receipt.unsavedChanges)) return this.reconcile();
+    // Writers and funding checks must see the previous writer's committed history.
     return this.persistence.withWriteLock(() => this.reconcile(fundingId, nearAccount));
   };
 

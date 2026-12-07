@@ -9,6 +9,7 @@ import { isCctpNetwork } from "./config";
 import { fetchWithdrawalQuote } from "./withdrawal-quote";
 
 import { observeXreserveDeposit } from "./status";
+import { withdrawalMonitor } from "./withdrawal-status";
 
 export const flows: ProviderFlows = {
   receive: {
@@ -128,7 +129,7 @@ export const flows: ProviderFlows = {
           record({
             status: "source_finality",
             xreserveBurnStatus: "pending",
-            xreserveNoteId: noteId,
+            xreserveNoteId: noteId.toLowerCase(),
             xreserveWalletRequestId: requestId,
             destination: recipient,
             evmAddress: recipient,
@@ -139,6 +140,6 @@ export const flows: ProviderFlows = {
       }, route.recovery);
       update({ sourceTxHash: result.txHash });
     },
-    monitor: { canPoll: () => false, observe: async () => ({ patch: {} }) },
+    monitor: withdrawalMonitor,
   },
 };
