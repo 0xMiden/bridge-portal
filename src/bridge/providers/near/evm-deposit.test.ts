@@ -356,6 +356,261 @@ async function setupFeeBump(knownOrigins: string[] = []) {
   return { id, provisional, tab: test.effects.activities, peer, observe, reload };
 }
 
+const nonceIdentity = (hash: string) => ({ hash: hash as Hex, from: nearReceiveInput.externalAddress as Hex,
+  nonce: 7, input: "0x" as Hex, to: null, value: "0" });
+
+/** The next source check finds a finalized transaction that used the parent's nonce. A repriced one reverted. */
+function mockFinalizedNonce(reason: "cancelled" | "replaced" | "repriced", parent: string) {
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason, transaction: nonceIdentity(parent) });
+  rpc.receipt.mockRejectedValueOnce(Object.assign(new Error("Pending"), { name: "TransactionReceiptNotFoundError" }))
+    .mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: reason === "repriced" ? "reverted" : "success" });
+}
+
+it.each([
+  ["cancelled", "A", "credit first", nearTxHash], ["cancelled", "A", "failure first", nearTxHash],
+  ["cancelled", "B", "credit first", nearDestinationHash], ["cancelled", "B", "failure first", nearDestinationHash],
+  ["replaced", "A", "credit first", nearTxHash], ["replaced", "A", "failure first", nearTxHash],
+  ["repriced", "A", "credit first", nearTxHash], ["repriced", "A", "failure first", nearTxHash],
+] as const)("keeps a credited fee bump's finalized %s failure with parent %s across tabs (%s)", async (reason, _name, order, parent) => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const credit = await observe(provisional, "PROCESSING", [nearDestinationHash], 2);
+  mockFinalizedNonce(reason, parent);
+  const failure = await observe(provisional, "FAILED", [], 1);
+  expect(failure.sourceTransaction).toMatchObject({ hash: parent });
+  tab.patch(id, order === "credit first" ? credit : failure);
+  peer.patch(id, order === "credit first" ? failure : credit);
+  const assertFinal = ({ activity, href }: Awaited<ReturnType<typeof reload>>) => {
+    expect(href).toContain(conflictingHash);
+    expect(activity).toMatchObject({ status: "failed", sourceOriginalTxHash: nearTxHash, failureLeg: "source",
+      near: { status: "FAILED", submission: "accepted", statusUpdatedAt: credit.near!.statusUpdatedAt,
+        originTxHashes: [nearDestinationHash], finalizedEvmTxHash: conflictingHash, finalizedEvmParentTxHash: parent,
+        finalizedEvmSourceFailed: true, creditedEvmSource: credit.near!.creditedEvmSource } });
+    expect(nearMonitor.canPoll(activity, false)).toBe(false);
+  };
+  assertFinal(await reload());
+  // Replay both observations directly onto the stored receipt, then through the tab that saved first.
+  for (const patch of [credit, failure]) {
+    saveActivities([applyActivityPatch(loadStoredActivities()[0], patch)]);
+    assertFinal(await reload());
+    tab.patch(id, patch);
+    assertFinal(await reload());
+  }
+});
+
+it.each(["cancelled", "replaced", "repriced"] as const)("finds a credited fee bump's %s failure through the original nonce", async reason => {
+  const { id, provisional, tab, observe, reload } = await setupFeeBump();
+  tab.patch(id, { sourceTransaction: nonceIdentity(nearTxHash) });
+  tab.patch(id, await observe(provisional, "PROCESSING", [nearDestinationHash], 2));
+  const credited = (await reload()).activity;
+  mockFinalizedNonce(reason, nearTxHash);
+  const failure = await observe(credited, "FAILED", [], 3);
+  expect(rpc.resolve).toHaveBeenLastCalledWith("ethereum", nearDestinationHash, expect.objectContaining({ hash: nearTxHash }), expect.anything());
+  tab.patch(id, failure);
+  const { activity, href } = await reload();
+  expect(href).toContain(conflictingHash);
+  expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED", submission: "accepted",
+    statusUpdatedAt: failure.near!.statusUpdatedAt, finalizedEvmTxHash: conflictingHash, finalizedEvmParentTxHash: nearTxHash,
+    creditedEvmSource: { hash: nearDestinationHash } } });
+  expect(nearMonitor.canPoll(activity, false)).toBe(false);
+});
+
+it.each([
+  ["original", "credit first"], ["original", "failure first"],
+  ["replacement", "credit first"], ["replacement", "failure first"],
+] as const)("attributes a direct revert of the %s to its credited nonce (%s)", async (which, order) => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const finalizedHash = which === "original" ? nearTxHash : nearDestinationHash;
+  const creditHash = which === "original" ? nearDestinationHash : nearTxHash;
+  const credit = await observe(provisional, "PROCESSING", [creditHash], 2);
+  rpc.receipt.mockResolvedValueOnce({ ...mined, transactionHash: finalizedHash, status: "reverted" });
+  const failure = await observe({ ...provisional, sourceTxHash: finalizedHash }, "FAILED", [], 1);
+  expect(failure.sourceTransaction).toBeUndefined();
+  tab.patch(id, order === "credit first" ? credit : failure);
+  peer.patch(id, order === "credit first" ? failure : credit);
+  const { activity, href } = await reload();
+  expect(href).toContain(finalizedHash);
+  expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED", statusUpdatedAt: credit.near!.statusUpdatedAt,
+    finalizedEvmTxHash: finalizedHash, finalizedEvmSourceFailed: true, creditedEvmSource: { hash: creditHash } } });
+  expect(activity.near?.finalizedEvmParentTxHash).toBeUndefined();
+  expect(nearMonitor.canPoll(activity, false)).toBe(false);
+});
+
+it("retains the verified bump identity when 1Click credits its original wallet hash", async () => {
+  const { id, provisional, tab, observe, reload } = await setupFeeBump();
+  tab.patch(id, { sourceTransaction: nonceIdentity(nearDestinationHash) });
+  tab.patch(id, await observe(provisional, "PROCESSING", [nearTxHash], 2));
+  const credited = (await reload()).activity;
+  expect(credited).toMatchObject({ sourceTxHash: nearTxHash, near: { verifiedEvmReplacementTxHash: nearDestinationHash } });
+  mockFinalizedNonce("cancelled", nearDestinationHash);
+  tab.patch(id, await observe(credited, "FAILED", [], 3));
+  expect(rpc.resolve).toHaveBeenLastCalledWith("ethereum", nearTxHash, expect.objectContaining({ hash: nearDestinationHash }), expect.anything());
+  const { activity, href } = await reload();
+  expect(href).toContain(conflictingHash);
+  expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED",
+    finalizedEvmTxHash: conflictingHash, creditedEvmSource: { hash: nearTxHash } } });
+});
+
+it.each([
+  ["status first", "SUCCESS"], ["failure first", "SUCCESS"], ["status first", "FAILED"], ["failure first", "FAILED"],
+] as const)("keeps polling newer uncredited processing after an older cancellation (%s, then %s)", async (order, outcome) => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const processing = await observe(provisional, "PROCESSING", [nearDestinationHash, creditedHash], 2);
+  mockFinalizedNonce("cancelled", nearTxHash);
+  const failure = await observe(provisional, "FAILED", [], 1);
+  tab.patch(id, order === "status first" ? processing : failure);
+  const live = peer.patch(id, order === "status first" ? failure : processing)!;
+  const { activity: pending } = await reload();
+  // The open tab must agree with the receipt that a reload restores.
+  for (const activity of [live, pending]) {
+    expect(activity).toMatchObject({ status: "message_observed", near: { status: "PROCESSING", statusUpdatedAt: processing.near!.statusUpdatedAt } });
+    expect(activity.failureLeg).toBeUndefined();
+    expect(nearMonitor.canPoll(activity, false)).toBe(true);
+  }
+  tab.patch(id, await observe(pending, outcome, outcome === "SUCCESS" ? [nearDestinationHash] : [], 3));
+  const { activity } = await reload();
+  expect(activity.status).toBe(outcome === "SUCCESS" ? "complete" : "failed");
+  expect(activity.failureLeg).toBe(outcome === "SUCCESS" ? undefined : "source");
+});
+
+it.each(["status first", "failure first"])("keeps newer uncredited processing over a cancellation without a status time (%s)", async order => {
+  const { provisional, observe, reload } = await setupFeeBump();
+  const processing = await observe(provisional, "PROCESSING", [nearDestinationHash, creditedHash], 2);
+  mockFinalizedNonce("cancelled", nearTxHash);
+  const observed = await observe(provisional, "FAILED", [], 1);
+  const failure = { ...observed, near: { ...observed.near!, statusUpdatedAt: undefined } };
+  const saved = { ...provisional, near: { ...provisional.near!, statusUpdatedAt: undefined } };
+  saveActivities([applyActivityPatch(saved, order === "status first" ? processing : failure)]);
+  saveActivities([applyActivityPatch(loadStoredActivities()[0], order === "status first" ? failure : processing)]);
+  const { activity } = await reload();
+  expect(activity.near?.status).toBe("PROCESSING");
+  expect(activity.failureLeg).toBeUndefined();
+});
+
+it.each([["A", nearTxHash], ["B", nearDestinationHash]] as const)(
+  "replays an uncredited cancellation with parent %s", async (_name, parent) => {
+    const { id, provisional, tab, observe, reload } = await setupFeeBump();
+    mockFinalizedNonce("cancelled", parent);
+    tab.patch(id, await observe(provisional, "FAILED", [], 1));
+    const { activity, href } = await reload();
+    expect(href).toContain(conflictingHash);
+    expect(activity).toMatchObject({ sourceOriginalTxHash: nearTxHash, failureLeg: "source", near: { status: "FAILED",
+      finalizedEvmTxHash: conflictingHash, finalizedEvmParentTxHash: parent, finalizedEvmSourceFailed: true } });
+    expect(nearMonitor.canPoll(activity, false)).toBe(false);
+  },
+);
+
+it.each(["status first", "failure first"])("fails a newer detected deposit after its finalized cancellation (%s)", async order => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const known = await observe(provisional, "KNOWN_DEPOSIT_TX", [], 2);
+  mockFinalizedNonce("cancelled", nearTxHash);
+  const failure = await observe(provisional, "FAILED", [], 1);
+  tab.patch(id, order === "status first" ? known : failure);
+  peer.patch(id, order === "status first" ? failure : known);
+  const { activity, href } = await reload();
+  expect(href).toContain(conflictingHash);
+  expect(activity).toMatchObject({ status: "failed", failureLeg: "source",
+    near: { status: "FAILED", statusUpdatedAt: failure.near!.statusUpdatedAt } });
+  expect(nearMonitor.canPoll(activity, false)).toBe(false);
+});
+
+it.each([
+  ["credit first", "success", "destination"], ["credit first", "reverted", "source"],
+  ["failure first", "success", "destination"], ["failure first", "reverted", "source"],
+] as const)("needs a direct receipt to fail a credited replacement (%s, %s)", async (order, receipt, failureLeg) => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const credit = await observe(provisional, "PROCESSING", [conflictingHash], 2);
+  mockFinalizedNonce("replaced", nearTxHash);
+  const failure = await observe(provisional, "FAILED", [], 1);
+  tab.patch(id, order === "credit first" ? credit : failure);
+  peer.patch(id, order === "credit first" ? failure : credit);
+  const credited = await reload();
+  expect(credited.href).toContain(conflictingHash);
+  expect(credited.activity.near?.status).toBe("PROCESSING");
+  expect(credited.activity.near?.finalizedEvmTxHash).toBeUndefined();
+  expect(credited.activity.failureLeg).toBeUndefined();
+  rpc.receipt.mockResolvedValueOnce({ ...mined, transactionHash: conflictingHash, status: receipt });
+  tab.patch(id, await observe(credited.activity, "FAILED", [], 3));
+  const { activity, href } = await reload();
+  expect(href).toContain(conflictingHash);
+  expect(activity).toMatchObject({ failureLeg, near: { status: "FAILED", finalizedEvmTxHash: conflictingHash,
+    finalizedEvmSourceFailed: receipt === "reverted", submission: receipt === "reverted" ? "accepted" : "confirmed" } });
+  expect(nearMonitor.canPoll(activity, false)).toBe(false);
+});
+
+it.each([[[nearDestinationHash]], [[nearDestinationHash, creditedHash]]])("clears a carried revert when SUCCESS reports origins %j", async origins => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  tab.patch(id, await observe(provisional, "PROCESSING", [nearDestinationHash, creditedHash], 2));
+  rpc.receipt.mockResolvedValueOnce({ ...mined, transactionHash: nearDestinationHash, status: "reverted" });
+  peer.patch(id, await observe(provisional, "FAILED", [], 1));
+  const { activity: pending } = await reload();
+  expect(pending.near).toMatchObject({ status: "PROCESSING", finalizedEvmTxHash: nearDestinationHash, finalizedEvmSourceFailed: true });
+  const success = await observe(pending, "SUCCESS", origins, 3);
+  expect(success.near?.finalizedEvmSourceFailed).toBe(true);
+  tab.patch(id, success);
+  const { activity } = await reload();
+  expect(activity).toMatchObject({ status: "complete", near: { status: "SUCCESS", submission: "confirmed" } });
+  expect(activity.failureLeg).toBeUndefined();
+  expect(activity.near?.finalizedEvmTxHash).toBeUndefined();
+  expect(activity.near?.finalizedEvmSourceFailed).toBeUndefined();
+});
+
+it.each([
+  ["SUCCESS", "PROCESSING"], ["SUCCESS", "FAILED"], ["REFUNDED", "PROCESSING"], ["REFUNDED", "FAILED"],
+] as const)("keeps %s over a newer %s saved by another tab", async (status, newer) => {
+  const { id, provisional, tab, peer, observe, reload } = await setupFeeBump();
+  const result = await observe(provisional, status, [], 2);
+  tab.patch(id, await observe(provisional, newer, [], 3));
+  peer.patch(id, result);
+  const { activity } = await reload();
+  expect(activity).toMatchObject({ status: status === "SUCCESS" ? "complete" : "refunded", near: { status } });
+  expect(activity.failureLeg).toBeUndefined();
+});
+
+it("keeps a delivered receipt that still holds failed finality over newer processing", async () => {
+  const { provisional, observe } = await setupFeeBump();
+  const success = await observe(provisional, "SUCCESS", [], 2);
+  const processing = await observe(provisional, "PROCESSING", [nearDestinationHash, creditedHash], 3);
+  const delivered = applyActivityPatch(provisional, success);
+  const merged = applyActivityPatch({ ...delivered, near: { ...delivered.near!,
+    finalizedEvmTxHash: nearDestinationHash, finalizedEvmSourceFailed: true } }, processing);
+  expect(merged).toMatchObject({ status: "complete", near: { status: "SUCCESS" } });
+  expect(merged.near?.finalizedEvmTxHash).toBeUndefined();
+});
+
+it("does not link a separate credited payment's fee bump to the original nonce", async () => {
+  const { id, provisional, tab, observe, reload } = await setupFeeBump();
+  tab.patch(id, await observe(provisional, "PROCESSING", [creditedHash], 2));
+  const credited = (await reload()).activity;
+  expect(credited).toMatchObject({ sourceTxHash: creditedHash, sourceOriginalTxHash: nearTxHash });
+  expect(credited.near?.verifiedEvmReplacementTxHash).toBeUndefined();
+  rpc.resolve.mockResolvedValueOnce({ hash: conflictingHash, reason: "repriced", transaction: nonceIdentity(creditedHash) });
+  const bump = await observe(credited, "FAILED", [], 3);
+  expect(bump).toMatchObject({ sourceTxHash: conflictingHash, sourceOriginalTxHash: nearTxHash });
+  expect(bump.near?.verifiedEvmReplacementTxHash).toBeUndefined();
+  tab.patch(id, bump);
+  const { activity, href } = await reload();
+  expect(href).toContain(creditedHash);
+  expect(activity.near?.verifiedEvmReplacementTxHash).toBeUndefined();
+});
+
+it("owns a credit from a tab that never saw the fee bump", async () => {
+  const { id, provisional, tab, observe, reload } = await setupFeeBump();
+  // This tab still shows the original wallet hash and has no verified link.
+  const wallet: Activity = { ...provisional, sourceTxHash: nearTxHash, sourceOriginalTxHash: undefined,
+    near: { ...provisional.near!, verifiedEvmReplacementTxHash: undefined } };
+  const credit = await observe(wallet, "PROCESSING", [nearDestinationHash], 2);
+  expect(credit.near?.verifiedEvmReplacementTxHash).toBeUndefined();
+  mockFinalizedNonce("cancelled", nearTxHash);
+  tab.patch(id, await observe(provisional, "FAILED", [], 1));
+  expect((await reload()).activity.near?.verifiedEvmReplacementTxHash).toBe(nearDestinationHash);
+  saveActivities([applyActivityPatch(loadStoredActivities()[0], credit)]);
+  const { activity, href } = await reload();
+  expect(href).toContain(conflictingHash);
+  expect(activity).toMatchObject({ failureLeg: "source", near: { status: "FAILED", statusUpdatedAt: credit.near!.statusUpdatedAt,
+    finalizedEvmTxHash: conflictingHash, creditedEvmSource: { hash: nearDestinationHash } } });
+  expect(nearMonitor.canPoll(activity, false)).toBe(false);
+});
+
 it("replays a credited EVM deposit when the observing tab already shows its hash", async () => {
   const { id, provisional, tab, observe, reload } = await setupFeeBump();
   // The observing tab saw this hash before its credit; the durable receipt still has the fee bump.

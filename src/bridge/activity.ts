@@ -23,14 +23,13 @@ export function applyActivityPatch(activity: Activity, patch: Partial<Activity>,
   if (patch.near) patch = mergeNearActivityPatch(activity, patch);
   const previous = activityState(activity);
   const observed = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
-  const reopenedNear = activity.near?.status === "FAILED" && activity.failureLeg === "source" &&
-    patch.near?.status !== "FAILED" && !patch.near?.finalizedEvmTxHash &&
-    (patch.near?.creditedEvmSource || patch.near?.status === "SUCCESS" || patch.near?.status === "REFUNDED");
+  // The NEAR merger alone decides when newer evidence reopens a failed receipt.
+  const reopenedNear = activity.near?.status === "FAILED" && patch.near && patch.near.status !== "FAILED";
   let next = normalizeActivityState({ ...activity, ...observed,
     ...(reopenedNear ? { failureLeg: undefined } : {}), updatedAt: observedAt });
   const settled = !reopenedNear && (previous.status === "complete" || previous.status === "failed" || previous.status === "refunded");
   const incoming = activityState(next);
-  const stale = incoming.status !== "failed" && incoming.status !== "complete" && incoming.order < previous.order;
+  const stale = !reopenedNear && incoming.status !== "failed" && incoming.status !== "complete" && incoming.order < previous.order;
   if (settled || stale) {
     // Preserve the current phase while accepting late identifiers and other metadata.
     const phase = Object.fromEntries(directionFor(activity).phaseFields.map((key) => [key, activity[key]]));

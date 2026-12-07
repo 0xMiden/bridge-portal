@@ -34,6 +34,11 @@ function sameEvmHash(left?: string, right?: string) {
   return typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();
 }
 
+/** Equal hashes share a nonce. So do the original wallet hash and its verified fee bumps. */
+export function sharesNearEvmNonce(left: string | undefined, right: string | undefined, verified: (string | undefined)[]) {
+  return sameEvmHash(left, right) || [left, right].every(hash => verified.some(linked => sameEvmHash(linked, hash)));
+}
+
 export function hasFinalizedNearEvmSource({ near, sourceTxHash }: BridgeActivity) {
   return sameEvmHash(near?.finalizedEvmTxHash, sourceTxHash);
 }
@@ -68,31 +73,39 @@ function latestEvmCredit({ creditedEvmSource: current }: NearOperation, { credit
     ? incoming : current;
 }
 
+function nearStatusTime({ statusUpdatedAt }: NearOperation) {
+  return statusUpdatedAt ? Date.parse(statusUpdatedAt) : -Infinity;
+}
+
 function mergeNearEvmSource(activity: Activity, patch: Partial<Activity>, current: NearOperation, incoming: NearOperation, stale: boolean) {
   const currentHash = activity.sourceTxHash;
   const original = activity.sourceOriginalTxHash;
-  const incomingHash = patch.sourceTxHash ?? incoming.finalizedEvmTxHash;
+  const delivered = current.status === "SUCCESS" || current.status === "REFUNDED";
+  const incomingDelivered = incoming.status === "SUCCESS" || incoming.status === "REFUNDED";
+  const incomingFailed = incoming.finalizedEvmSourceFailed ?? patch.failureLeg === "source";
+  // A delivered observation can still carry the failed finality of the receipt it polled.
+  const incomingFinalHash = incomingDelivered && incomingFailed ? undefined : incoming.finalizedEvmTxHash;
+  const incomingParent = incoming.finalizedEvmParentTxHash ?? patch.sourceTransaction?.hash;
+  const incomingHash = patch.sourceTxHash ?? incomingFinalHash;
   const creditedEvmSource = latestEvmCredit(current, incoming);
   const currentFinal = hasFinalizedNearEvmSource(activity);
   const incomingFinal = sameEvmHash(incomingHash, incoming.finalizedEvmTxHash);
   const sourceFailed = incomingFinal && (incoming.finalizedEvmSourceFailed ?? patch.failureLeg === "source");
   const currentFailed = current.finalizedEvmSourceFailed ?? activity.failureLeg === "source";
   const creditHash = creditedEvmSource?.hash;
-  const currentOwned = !creditHash || sameEvmHash(current.finalizedEvmTxHash, creditHash) ||
-    sameEvmHash(current.finalizedEvmParentTxHash, creditHash) ||
-    (sameEvmHash(current.verifiedEvmReplacementTxHash, creditHash) && sameEvmHash(current.finalizedEvmParentTxHash, original));
-  const incomingOwned = !creditHash || sameEvmHash(incoming.finalizedEvmTxHash, creditHash) ||
-    sameEvmHash(incoming.finalizedEvmParentTxHash, creditHash) || sameEvmHash(patch.sourceTransaction?.hash, creditHash) ||
-    ((sameEvmHash(current.verifiedEvmReplacementTxHash, creditHash) || sameEvmHash(incoming.verifiedEvmReplacementTxHash, creditHash)) &&
-      sameEvmHash(incoming.finalizedEvmParentTxHash, original));
-  const incomingDelivered = incoming.status === "SUCCESS" || incoming.status === "REFUNDED";
-  const displacedFailure = currentFinal && currentFailed && ((!currentOwned && Boolean(creditHash)) || incomingDelivered);
+  const walletOriginal = original ?? patch.sourceOriginalTxHash;
+  const links = [incoming.verifiedEvmReplacementTxHash, current.verifiedEvmReplacementTxHash];
+  const sharesNonce = (left?: string, right?: string) => sharesNearEvmNonce(left, right, [walletOriginal, ...links]);
+  // If 1Click credited the replacement itself, only that transaction's direct receipt can prove it failed.
+  const ownsCredit = (hash?: string, parent?: string) => !creditHash || (sameEvmHash(hash, creditHash)
+    ? !parent || sameEvmHash(parent, creditHash) : sharesNonce(hash, creditHash) || sharesNonce(parent, creditHash));
+  const currentOwned = ownsCredit(current.finalizedEvmTxHash, current.finalizedEvmParentTxHash);
+  const incomingOwned = ownsCredit(incomingFinalHash, incomingParent);
+  const displacedFailure = currentFinal && currentFailed && (!currentOwned || delivered || incomingDelivered);
   const activeCurrentFinal = currentFinal && !displacedFailure;
-  const delivered = current.status === "SUCCESS" || current.status === "REFUNDED";
   const replacement = sameEvmHash(patch.sourceOriginalTxHash, original ?? currentHash);
   const followsCurrent = sameEvmHash(patch.sourceOriginalTxHash, currentHash) || sameEvmHash(patch.sourceTransaction?.hash, currentHash);
-  const linkedReplacement = sameEvmHash(current.verifiedEvmReplacementTxHash, currentHash) &&
-    sameEvmHash(incoming.finalizedEvmParentTxHash, original);
+  const linkedReplacement = sharesNonce(incomingHash, currentHash) || sharesNonce(incomingParent, currentHash);
   const detected = !stale && !original && !patch.sourceOriginalTxHash && !incomingFinal &&
     (incoming.status === "PROCESSING" || incoming.status === "SUCCESS");
   const repriced = current.status !== "FAILED" && incoming.status !== "FAILED" && replacement && followsCurrent;
@@ -110,11 +123,14 @@ function mergeNearEvmSource(activity: Activity, patch: Partial<Activity>, curren
   const finalizedEvmTxHash = activeCurrentFinal ? current.finalizedEvmTxHash : acceptsFinal ? incoming.finalizedEvmTxHash : undefined;
   const finalizedEvmSourceFailed = activeCurrentFinal ? currentFailed : acceptsFinal ? sourceFailed : undefined;
   const finalizedEvmParentTxHash = activeCurrentFinal ? current.finalizedEvmParentTxHash
-    : acceptsFinal ? incoming.finalizedEvmParentTxHash ?? patch.sourceTransaction?.hash : undefined;
-  const verifiedEvmReplacementTxHash = [incoming.verifiedEvmReplacementTxHash, current.verifiedEvmReplacementTxHash]
-    .find(hash => sameEvmHash(hash, sourceTxHash));
-  const reopens = displacedFailure && (incomingDelivered || (incoming.status === "PROCESSING" &&
-    (!current.statusUpdatedAt || !incoming.statusUpdatedAt || Date.parse(incoming.statusUpdatedAt) > Date.parse(current.statusUpdatedAt))));
+    : acceptsFinal ? incomingParent : undefined;
+  // Finality can be saved before its credit. Keep the link while any of these hashes uses the wallet nonce.
+  const nonceHashes = [sourceTxHash, creditHash, finalizedEvmParentTxHash];
+  const verifiedEvmReplacementTxHash = nonceHashes.map(hash => links.find(link => sameEvmHash(link, hash))).find(Boolean) ??
+    (nonceHashes.some(hash => sameEvmHash(hash, walletOriginal)) ? links.find(Boolean) : undefined);
+  // Without one credited deposit, newer processing may be funded by a payment other than the failed one.
+  const reopens = !delivered && (incomingDelivered || (currentFinal && currentFailed && (displacedFailure || !creditHash) &&
+    incoming.status === "PROCESSING" && nearStatusTime(incoming) > nearStatusTime(current)));
   return {
     sourceTxHash,
     sourceTxAt: changedHash && sameEvmHash(sourceTxHash, incomingHash) ? patch.sourceTxAt ?? activity.sourceTxAt : activity.sourceTxAt,
@@ -127,7 +143,7 @@ function mergeNearEvmSource(activity: Activity, patch: Partial<Activity>, curren
     verifiedEvmReplacementTxHash,
     creditedEvmSource,
     reopens,
-    rejectedFailure: sourceFailed && !acceptsFinal && !creditedEvmSource && !(currentFinal && acceptsHash && activity.failureLeg === "source"),
+    rejectedFailure: sourceFailed && !acceptsFinal && !creditedEvmSource && !(currentFinal && acceptsHash && currentFailed),
     failed: activeCurrentFinal ? currentFailed : acceptsFinal && sourceFailed,
   };
 }
@@ -138,13 +154,16 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
   const incoming = patch.near;
   if (!current || !incoming) return patch;
   const order = statusOrder[current.status];
-  const olderEvmStatus = isNearEvmDeposit(activity) && current.statusUpdatedAt && incoming.statusUpdatedAt &&
-    Date.parse(incoming.statusUpdatedAt) < Date.parse(current.statusUpdatedAt);
+  const olderEvmStatus = isNearEvmDeposit(activity) && nearStatusTime(incoming) < nearStatusTime(current);
   const staleStatus = olderEvmStatus || order > statusOrder[incoming.status] || (order === 4 && current.status !== incoming.status) ||
     (current.status === incoming.status && current.statusUpdatedAt &&
       (!incoming.statusUpdatedAt || Date.parse(incoming.statusUpdatedAt) < Date.parse(current.statusUpdatedAt)));
   const evm = isNearEvmDeposit(activity) ? mergeNearEvmSource(activity, patch, current, incoming, Boolean(staleStatus)) : undefined;
-  const stale = (staleStatus && !evm?.reopens) || evm?.rejectedFailure;
+  // A finalized failure of the credited payment is terminal, but the later provider status still dates the receipt.
+  const failedCredit = evm?.failed && evm.creditedEvmSource;
+  const failsDeposit = evm?.failed && incoming.status === "FAILED" && awaitsNearDeposit(current.status);
+  const stale = failedCredit ? nearStatusTime(incoming) < nearStatusTime(current)
+    : (staleStatus && !evm?.reopens && !failsDeposit) || evm?.rejectedFailure;
   const observation = stale ? current : incoming;
   const sourceHash = stale && activity.sourceTxHash ? activity.sourceTxHash : patch.sourceTxHash ?? activity.sourceTxHash;
   const pastOutcome = current.sourceOutcome?.hash === sourceHash ? current.sourceOutcome : undefined;
@@ -156,6 +175,7 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     else if (submission === "confirmed") submission = "accepted";
   }
   const near: NearOperation = { ...current, ...observation, quote: current.quote,
+    status: failedCredit ? "FAILED" : observation.status,
     signedAttempt: incoming.signedAttempt?.hash === sourceHash ? incoming.signedAttempt
       : current.signedAttempt?.hash === sourceHash ? current.signedAttempt : undefined,
     sourceOutcome,

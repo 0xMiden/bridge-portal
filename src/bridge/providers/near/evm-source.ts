@@ -6,7 +6,7 @@ import { activityRoute } from "../../core/routes";
 import { evmReadTransport } from "../../evm/transport";
 import { findTransactionReceipt } from "../../evm/transaction-receipt";
 import { recoverSourceTransaction } from "../../evm/source-transaction";
-import { hasFinalizedNearEvmSource } from "./operation";
+import { hasFinalizedNearEvmSource, sharesNearEvmNonce } from "./operation";
 
 function sameHash(left?: string, right?: string) {
   return Boolean(left && right && left.toLowerCase() === right.toLowerCase());
@@ -45,9 +45,9 @@ export async function observeNearEvmSource(activity: Activity, signal: AbortSign
     if (!receipt) {
       // A quote credit may name a separate payment. Its hash cannot inherit the wallet's old nonce identity.
       const credited = sameHash(operation.creditedEvmSource?.hash, hash);
-      const linked = sameHash(operation.verifiedEvmReplacementTxHash, hash);
+      const verified = [originalHash, operation.verifiedEvmReplacementTxHash];
       const savedIdentity = activity.sourceTransaction;
-      const identity = credited && !linked && !sameHash(savedIdentity?.hash, hash) ? undefined : savedIdentity;
+      const identity = credited && !sharesNearEvmNonce(savedIdentity?.hash, hash, verified) ? undefined : savedIdentity;
       const resolved = await recoverSourceTransaction(asset.network, hash, identity, signal);
       signal.throwIfAborted();
       patch.sourceTransaction = resolved.transaction;
@@ -57,12 +57,15 @@ export async function observeNearEvmSource(activity: Activity, signal: AbortSign
         replacementTime = resolved.timestamp;
         hash = resolved.hash;
         originalHash ??= activity.sourceTxHash;
+        // A fee bump of a separate credited payment does not use the original wallet hash's nonce.
+        const linksOriginal = resolved.reason === "repriced" &&
+          (!credited || sharesNearEvmNonce(activity.sourceTxHash, originalHash, verified));
         // After a provider failure, keep the saved hash until the replacement is canonical.
         if (!differentPayment && operation.status !== "FAILED") {
           patch.sourceOriginalTxHash = originalHash;
           patch.sourceTxHash = hash;
           patch.sourceTxAt = replacementTime;
-          patch.near = { ...operation, ...(resolved.reason === "repriced" ? { verifiedEvmReplacementTxHash: hash } : {}) };
+          patch.near = { ...operation, ...(linksOriginal ? { verifiedEvmReplacementTxHash: hash } : {}) };
         }
         receipt = await findTransactionReceipt(client, hash as Hex);
       }
