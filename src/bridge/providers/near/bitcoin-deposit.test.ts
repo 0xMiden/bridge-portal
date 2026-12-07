@@ -687,6 +687,11 @@ it("retains the Bitcoin refund separately and keeps polling incomplete deposits 
     receipt: { receivedAmount: "0", refund: "0.00098 BTC" },
     guidance: { title: "Refunded to your source wallet" },
   });
+  const progress = activityDetailFor(activity).progress;
+  expect(progress.kind).toBe("tracked");
+  if (progress.kind !== "tracked") throw new Error("Expected tracked refund progress");
+  expect(progress.milestones[1]).toMatchObject({ label: "Deposit confirmation", state: "done" });
+  expect(progress.milestones[2]).toMatchObject({ label: "Delivery to Miden", state: "failed" });
 });
 
 it("does not accept an EVM-formatted Bitcoin transaction as detected funding", async () => {

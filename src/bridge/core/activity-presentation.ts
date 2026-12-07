@@ -67,7 +67,8 @@ export function trackedProgress(
   }
 > {
   const currentIndex = steps.findIndex((step) => step.status === activity.status);
-  const failureLeg = activity.failureLeg ?? "source";
+  // A refund follows an accepted deposit, regardless of an older failure attribution.
+  const failureLeg = activity.status === "refunded" ? "destination" : activity.failureLeg ?? "source";
   const failedStatus =
     failureLeg === "source"
       ? "source_finality"

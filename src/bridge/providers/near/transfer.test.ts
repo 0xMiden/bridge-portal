@@ -202,6 +202,11 @@ it("renders a refund separately from EVM delivery and ignores stale pending poll
     refundReason: "INSUFFICIENT_LIQUIDITY", originTxHashes: [nearTxHash], status: "REFUNDED" } });
   expect(nearMonitor.canPoll(refunded)).toBe(false);
   expect(activityDetailFor(refunded)).toMatchObject({ receipt: { receivedAmount: "0", receivedLabel: "Destination delivery", refund: "4.99 USDCx" }, guidance: { title: "Refunded to Miden" } });
+  const progress = activityDetailFor(refunded).progress;
+  expect(progress.kind).toBe("tracked");
+  if (progress.kind !== "tracked") throw new Error("Expected tracked refund progress");
+  expect(progress.milestones[1]).toMatchObject({ label: "Miden confirmation", state: "done" });
+  expect(progress.milestones[2]).toMatchObject({ label: "Swap processing", state: "failed" });
 });
 
 it.each([
