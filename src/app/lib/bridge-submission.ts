@@ -1,3 +1,5 @@
+import { sameTransferAccounts } from "../../bridge/core/accounts";
+import { validateBridgeWallet } from "../../wallets/bridge-wallet";
 import { configKey } from "../../config/bridge-config";
 import { assertMidenAccountNetwork } from "../../wallets/miden/network";
 import { validateTransferAmount } from "../../bridge/core/rules";
@@ -43,7 +45,7 @@ export async function submitBridgeTransfer(
   }
   if (input.insufficientBalance) {
     effects.onError(
-      `Not enough ${route.source.symbol} — this wallet holds ${input.evmBalance}. Lower the amount.`,
+      `Not enough ${route.source.symbol} — this wallet holds ${input.sourceBalance}. Lower the amount.`,
     );
     return;
   }
@@ -53,21 +55,25 @@ export async function submitBridgeTransfer(
   }
 
   let recorded: Activity | undefined;
+  let receiptNavigation: Promise<void> | undefined;
   const update = (patch: Partial<Activity>) => {
     if (!recorded) return;
     recorded = effects.activities.patch(recorded.id, patch) ?? recorded;
   };
+  const nearFundingAccount = route.source.kind === "nep141" ? input.externalAddress : undefined;
+  async function saveReceipt(id: string) {
+    const saved = await effects.activities.sync?.(id, nearFundingAccount);
+    const receipt = effects.activities.get?.(id);
+    if (!saved || !receipt || receipt.unsavedChanges) throw new Error("Save this receipt before opening the wallet. Storage is unavailable.");
+    return receipt.activity;
+  }
   effects.onSubmittingChange(true);
   try {
-    if (
-      !input.evmWallet.connected || !input.evmWallet.address ||
-      (route.mode === "receive" && !input.evmWallet.provider)
-    ) {
-      await effects.openEvmWallet();
+    if (!validateBridgeWallet(route, input)) {
+      await effects.openExternalWallet();
       return;
     }
-    if (input.midenAccount !== input.midenWallet.address ||
-        input.evmAddress.toLowerCase() !== input.evmWallet.address.toLowerCase()) {
+    if (input.midenAccount !== input.midenWallet.address) {
       throw new Error("Your connected wallet changed. Review the transfer again.");
     }
     const { flows } = await bridgeProviders[route.provider].load();
@@ -79,8 +85,7 @@ export async function submitBridgeTransfer(
         quote.request.routeId !== route.id ||
         configKey(quote.request.recovery) !== configKey(route.recovery) ||
         quote.request.amount !== input.amount ||
-        quote.request.midenAccount !== input.midenAccount ||
-        quote.request.evmAddress.toLowerCase() !== input.evmAddress.toLowerCase()
+        !sameTransferAccounts(route, quote.request, input)
       ) {
         throw new Error("Refresh and review the quote before sending.");
       }
@@ -100,24 +105,59 @@ export async function submitBridgeTransfer(
       route,
       phase: effects.onPhaseChange,
       update,
+      findActivity: async id => {
+        const complete = await effects.activities.sync?.(id, nearFundingAccount);
+        const known = effects.activities.get?.(id)?.activity;
+        if (!complete && (!known?.near || known.near.submission === "prepared")) {
+          throw new Error("Storage is unavailable. The existing receipt could not be checked.");
+        }
+        return known;
+      },
+      findActivities: async id => {
+        if (!effects.activities.sync || !effects.activities.getSnapshot || !await effects.activities.sync(id, nearFundingAccount)) {
+          throw new Error("Storage is unavailable. Existing NEAR receipts could not be checked.");
+        }
+        return effects.activities.getSnapshot().receipts.map(receipt => receipt.activity);
+      },
+      persist: async patch => {
+        if (!effects.activities.get || !effects.activities.sync) throw new Error("Receipt storage is unavailable. Do not submit this transfer.");
+        const firstSave = !recorded;
+        if (!recorded) recorded = (await effects.activities.record(createActivity(route, input.amount, patch))).activity;
+        else update(patch);
+        recorded = await saveReceipt(recorded.id);
+        if (firstSave) effects.navigate(`/activity/${recorded.id}`);
+        return recorded;
+      },
+      persistActivity: async (id, patch) => {
+        effects.activities.patch(id, patch);
+        return saveReceipt(id);
+      },
       record: (patch) => {
         if (recorded) {
           update(patch);
-          return recorded;
+          return;
         }
-        recorded = effects.activities.record(createActivity(route, input.amount, patch));
-        effects.navigate(`/activity/${recorded.id}`);
-        return recorded;
+        recorded = createActivity(route, input.amount, patch);
+        // Wallet and solver callbacks can be synchronous. Open the receipt after
+        // its write settles, while the provider can continue observing the transfer.
+        receiptNavigation = effects.activities.record(recorded).then(({ activity, unsavedChanges }) => {
+          if (unsavedChanges) effects.showUnsavedReceipt(activity.id);
+          else effects.navigate(`/activity/${activity.id}`);
+        });
       },
     });
   } catch (error) {
     // An RPC/solver outage after broadcast is not proof that the transfer failed.
     effects.onError(
-      recorded
+      recorded?.near?.submission === "declined" ? "Cancelled in your wallet."
+        : recorded?.near?.submission === "not_sent" ? errorMessage(error)
+        : recorded?.near?.submission === "prepared" ? `Transfer was not sent. Keep its prepared receipt. ${errorMessage(error)}`
+        : recorded?.near?.submission === "attempted" ? `Check the wallet request and keep its receipt. Do not submit again. ${errorMessage(error)}` : recorded
         ? `Transfer submitted. Keep its receipt; do not submit again. ${errorMessage(error)}`
         : errorMessage(error),
     );
   } finally {
+    await receiptNavigation;
     effects.onSubmittingChange(false);
     effects.onPhaseChange("");
   }

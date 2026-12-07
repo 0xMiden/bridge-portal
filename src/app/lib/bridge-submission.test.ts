@@ -72,8 +72,9 @@ function setup(overrides: Partial<TransferSubmission> = {}) {
     routeId: "epoch-test-usdc-to-miden",
     amount: "0.123456",
     insufficientBalance: false,
-    evmBalance: "1 USDC",
-    evmWallet: {
+    sourceBalance: "1 USDC",
+    externalWallet: {
+      family: "evm",
       connected: true,
       address: EVM_ADDRESS,
       provider: { request: evmRequest as EvmProvider["request"] },
@@ -85,24 +86,24 @@ function setup(overrides: Partial<TransferSubmission> = {}) {
       waitForTransaction: vi.fn(),
     },
     midenAsset: { faucetId: "0x7c6d1dc7fb7045913d524bbef017f5", decimals: 8, amountRaw: 100_000_000n, symbol: "ETH" },
-    evmAddress: EVM_ADDRESS,
+    externalAddress: EVM_ADDRESS,
     midenAccount: MIDEN_ACCOUNT,
     ...overrides,
   };
   if (findBridgeRoute(input.routeId)?.provider === "epoch" && !("quote" in overrides)) {
     input.quote = {
       kind: "epoch", received: "0.12", validity: { kind: "time", expiresAt: Date.now() + 60_000 },
-      request: { recovery: findBridgeRoute(input.routeId)?.recovery, routeId: input.routeId, amount: input.amount, evmAddress: input.evmAddress, midenAccount: input.midenAccount },
+      request: { recovery: findBridgeRoute(input.routeId)?.recovery, routeId: input.routeId, amount: input.amount, externalAddress: input.externalAddress, midenAccount: input.midenAccount },
     };
   }
   const effects = {
-    openEvmWallet: vi.fn(async () => {}),
+    openExternalWallet: vi.fn(async () => {}),
     verifyBalanceCap: vi.fn(async () => {}),
     onError: vi.fn(),
     onSubmittingChange: vi.fn(),
     onPhaseChange: vi.fn(),
     activities: new ActivityStore(activityPersistence),
-    navigate: vi.fn(),
+    showUnsavedReceipt: vi.fn(), navigate: vi.fn(),
   };
   effects.activities.sync();
   return { input, effects, evmRequest };
@@ -123,7 +124,7 @@ function setupCctp() {
     routeId: route.id, amount: "1",
     quote: {
       kind: "cctp", received: "1", fee: "0.25", validity: { kind: "provider" }, authorization,
-      request: { recovery: route.recovery, routeId: route.id, amount: "1", evmAddress: EVM_ADDRESS, midenAccount: MIDEN_ACCOUNT },
+      request: { recovery: route.recovery, routeId: route.id, amount: "1", externalAddress: EVM_ADDRESS, midenAccount: MIDEN_ACCOUNT },
     },
   });
 }
@@ -193,8 +194,8 @@ describe("submission validation", () => {
   });
 
   it.each([
-    ...(["missing", "expired", "amount", "routeId", "recovery", "midenAccount", "evmAddress"] as const).map(change => ({ kind: "epoch", change })),
-    ...(["missing", "amount", "routeId", "recovery", "midenAccount", "evmAddress"] as const).map(change => ({ kind: "cctp", change })),
+    ...(["missing", "expired", "amount", "routeId", "recovery", "midenAccount", "externalAddress"] as const).map(change => ({ kind: "epoch", change })),
+    ...(["missing", "amount", "routeId", "recovery", "midenAccount", "externalAddress"] as const).map(change => ({ kind: "cctp", change })),
   ])(
     "requires another review when the $kind quote has changed $change", async ({ kind, change }) => {
       const { input, effects } = kind === "cctp" ? setupCctp() : setup();
@@ -217,7 +218,7 @@ describe("submission validation", () => {
     ["disconnected Miden source", { routeId: "epoch-test-usdc-to-sepolia", midenWallet: { connected: false, address: "" } }, /Connect your Bread wallet/],
     ["disconnected Miden destination with a stale address", { routeId: "agglayer-eth-to-miden", midenWallet: { connected: false, address: MIDEN_ACCOUNT } }, /Connect your Bread wallet/],
     ["Miden recipient differs from the connected wallet", { midenAccount: "0x4e6fb40fd2f6a55140df2c42dfb5b7" }, /wallet changed.*review/i],
-    ["EVM recipient differs from the connected wallet", { routeId: "epoch-test-usdc-to-sepolia", evmAddress: `0x${"22".repeat(20)}` }, /wallet changed.*review/i],
+    ["EVM recipient differs from the connected wallet", { routeId: "epoch-test-usdc-to-sepolia", externalAddress: `0x${"22".repeat(20)}` }, /wallet changed.*review/i],
   ] satisfies Array<[string, Partial<TransferSubmission>, RegExp]>)("rejects %s before signing or creating an activity", async (_name, overrides, message) => {
     const { input, effects, evmRequest } = setup(overrides);
     await submitBridgeTransfer(input, effects);
@@ -232,10 +233,10 @@ describe("submission validation", () => {
   });
 
   it.each(["epoch-test-usdc-to-miden", "agglayer-eth-to-miden", "epoch-test-usdc-to-sepolia"])("requests the EVM connection for a disconnected source or destination on %s", async (routeId) => {
-    const { input, effects } = setup({ routeId, evmWallet: { connected: false, address: EVM_ADDRESS } });
+    const { input, effects } = setup({ routeId, externalWallet: { family: "evm", connected: false, address: EVM_ADDRESS } });
     await submitBridgeTransfer(input, effects);
 
-    expect(effects.openEvmWallet).toHaveBeenCalledOnce();
+    expect(effects.openExternalWallet).toHaveBeenCalledOnce();
     expect(effects.onSubmittingChange).toHaveBeenLastCalledWith(false);
     expect(runEpochTransfer).not.toHaveBeenCalled();
     expect(loadStoredActivities()).toMatchObject([history]);
@@ -243,6 +244,32 @@ describe("submission validation", () => {
 });
 
 describe("Agglayer submission", () => {
+  it("can reload a broadcast deposit from storage as soon as its receipt opens", async () => {
+    const { input, effects, evmRequest } = setup({ routeId: "agglayer-eth-to-miden" });
+    evmRequest.mockImplementation(async ({ method }) => method === "eth_accounts"
+      ? [EVM_ADDRESS] : method === "eth_sendTransaction" ? TX_HASH : SEPOLIA_NETWORK.chainHex);
+    const lock = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    vi.stubGlobal("navigator", { locks: { request: (_key: string, commit: () => boolean) => {
+      waiting.resolve();
+      return lock.promise.then(commit);
+    } } });
+    let restored: Activity | undefined;
+    effects.navigate.mockImplementation((path: string) => {
+      restored = loadStoredActivities().find(activity => path === `/activity/${activity.id}`);
+    });
+
+    const transfer = submitBridgeTransfer(input, effects);
+    await waiting.promise;
+    const openedWhileLocked = effects.navigate.mock.calls.length;
+    lock.resolve();
+    await transfer;
+
+    expect(openedWhileLocked).toBe(0);
+    expect(effects.navigate).toHaveBeenCalledOnce();
+    expect(restored).toMatchObject({ provider: "agglayer", sourceTxHash: TX_HASH });
+  });
+
   it("preserves history and clears progress when the Sepolia deposit is rejected", async () => {
     const { input, effects, evmRequest } = setup({ routeId: "agglayer-eth-to-miden" });
     evmRequest.mockImplementation(async ({ method }) => {
@@ -262,7 +289,7 @@ describe("Agglayer submission", () => {
 
 describe("Epoch activity lifecycle", () => {
   it.each(["full", "blocked reads", "blocked access", "corrupted"] as const)(
-    "opens and updates the acknowledged receipt when local storage is %s",
+    "keeps the acknowledged receipt available in place when local storage is %s",
     async (failure) => {
       const { input, effects } = setup();
       if (failure === "full") {
@@ -276,9 +303,9 @@ describe("Epoch activity lifecycle", () => {
       }
       const published = vi.fn();
       effects.activities.subscribe(() => published(effects.activities.getSnapshot().receipts.map(receipt => receipt.activity)));
-      let receiptAtNavigation: Activity | undefined;
-      effects.navigate.mockImplementation((path: string) => {
-        receiptAtNavigation = effects.activities.getSnapshot().receipts.map(receipt => receipt.activity).find(activity => path === `/activity/${activity.id}`);
+      let unsaved: Activity | undefined;
+      effects.showUnsavedReceipt.mockImplementation((id: string) => {
+        unsaved = effects.activities.get(id)?.activity;
       });
       vi.mocked(runEpochTransfer).mockImplementation(async ({ onSubmitted }) => {
         onSubmitted!({ sourceTxHash: TX_HASH });
@@ -287,17 +314,18 @@ describe("Epoch activity lifecycle", () => {
 
       await submitBridgeTransfer(input, effects);
 
-      expect(effects.navigate).toHaveBeenCalledOnce();
-      expect(receiptAtNavigation).toMatchObject({ status: "source_finality", sourceTxHash: TX_HASH, midenAccount: MIDEN_ACCOUNT, evmAddress: EVM_ADDRESS, routeSnapshot: findBridgeRoute(input.routeId) });
+      expect(effects.navigate).not.toHaveBeenCalled();
+      expect(effects.showUnsavedReceipt).toHaveBeenCalledOnce();
+      expect(unsaved).toMatchObject({ status: "source_finality", sourceTxHash: TX_HASH, midenAccount: MIDEN_ACCOUNT, evmAddress: EVM_ADDRESS, routeSnapshot: findBridgeRoute(input.routeId) });
       const activities: Activity[] = published.mock.lastCall![0];
       expect(activities).toMatchObject([
-        { id: receiptAtNavigation!.id, epochIntentNonce: "42", receivedAmount: "0.12", sourceTxHash: TX_HASH }, history,
+        { id: unsaved!.id, epochIntentNonce: "42", receivedAmount: "0.12", sourceTxHash: TX_HASH }, history,
       ]);
       expect(effects.activities.getSnapshot().receipts.map(receipt => receipt.activity)).toEqual(activities);
       expect(activities.every(activity => activity.environment === "testnet")).toBe(true);
       // The receipt monitor must be able to merge progress after navigation too.
-      effects.activities.patch(receiptAtNavigation!.id, { status: "complete", destinationTxHash: "0xarrival" });
-      effects.activities.patch(receiptAtNavigation!.id, { status: "source_finality", sourceTxHash: undefined });
+      effects.activities.patch(unsaved!.id, { status: "complete", destinationTxHash: "0xarrival" });
+      effects.activities.patch(unsaved!.id, { status: "source_finality", sourceTxHash: undefined });
       expect(effects.activities.getSnapshot().receipts.map(receipt => receipt.activity)[0]).toMatchObject({ status: "complete", destinationTxHash: "0xarrival", sourceTxHash: TX_HASH, epochIntentNonce: "42" });
       expect(effects.onError).not.toHaveBeenCalled();
       expect(effects.onSubmittingChange).toHaveBeenLastCalledWith(false);
@@ -461,13 +489,13 @@ describe("USDCx withdrawal submission", () => {
   const reviewedQuote = () => ({
     kind: "withdrawal" as const, received: "1.9836", fee: "0.0164",
     validity: { kind: "time" as const, expiresAt: Date.now() + 60_000 }, authorization: estimate(),
-    request: { recovery: findBridgeRoute("xreserve-usdc-to-arc")!.recovery, routeId: "xreserve-usdc-to-arc", amount: "2", evmAddress: EVM_ADDRESS, midenAccount: MIDEN_ACCOUNT },
+    request: { recovery: findBridgeRoute("xreserve-usdc-to-arc")!.recovery, routeId: "xreserve-usdc-to-arc", amount: "2", externalAddress: EVM_ADDRESS, midenAccount: MIDEN_ACCOUNT },
   });
   beforeEach(() => vi.mocked(fetchWithdrawalQuote).mockResolvedValue(estimate()));
   it.each([false, true])("retains the burn note across wallet settlement (failure: %s)", async (fails) => {
     const { input, effects, evmRequest } = setup({
-      routeId: "xreserve-usdc-to-arc", amount: "2", evmAddress: EVM_ADDRESS, quote: reviewedQuote(),
-      evmWallet: { connected: true, address: EVM_ADDRESS },
+      routeId: "xreserve-usdc-to-arc", amount: "2", externalAddress: EVM_ADDRESS, quote: reviewedQuote(),
+      externalWallet: { family: "evm", connected: true, address: EVM_ADDRESS },
     });
     // A failed deposit valuation must never keep users from withdrawing funds.
     effects.verifyBalanceCap.mockRejectedValue(new Error("Balance limit exceeded"));
@@ -485,7 +513,7 @@ describe("USDCx withdrawal submission", () => {
     });
     expect(loadStoredActivities()[0].sourceTxHash).toBe(fails ? undefined : TX_HASH);
     expect(effects.navigate).toHaveBeenCalledOnce();
-    expect(effects.openEvmWallet).not.toHaveBeenCalled();
+    expect(effects.openExternalWallet).not.toHaveBeenCalled();
     expect(effects.verifyBalanceCap).not.toHaveBeenCalled();
     expect(evmRequest).not.toHaveBeenCalled();
     if (fails) expect(effects.onError).toHaveBeenCalledWith(expect.stringContaining("do not submit again"));

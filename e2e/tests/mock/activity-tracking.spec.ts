@@ -7,7 +7,7 @@ import type { Activity } from "../../../src/app/lib/bridge-presentation";
 import { stubNetwork } from "../../fixtures/mock-network";
 import { startOnTestnet } from "../../fixtures/testnet";
 
-const STORAGE_KEY = "miden.bridge.ui.activities.v2";
+const STORAGE_KEY = "miden.bridge.ui.activities.v3";
 const SOURCE_TX = `0x${"ab".repeat(32)}`;
 const EXIT_HASH = `0x${"ef".repeat(32)}`;
 const DESTINATION_TX = `0x${"cd".repeat(32)}`;
@@ -244,7 +244,7 @@ test("a receipt from an earlier release sends its saved recovery data when track
   expect((await storedActivity(page)).routeSnapshot?.recovery).toEqual(historical.recovery);
 });
 
-test("an unsaved receipt survives client navigation and can be downloaded", async ({ page }, testInfo) => {
+test("a failed receipt write keeps the transfer on screen for download and tracking", async ({ page }, testInfo) => {
   const bridge = new BridgePage(page);
   acceptAgglayerDeposit(page);
   await page.goto("/?provider=agglayer&mode=receive");
@@ -254,30 +254,24 @@ test("an unsaved receipt survives client navigation and can be downloaded", asyn
   await page.evaluate(() => {
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key === "miden.bridge.ui.activities.v2") throw new DOMException("Storage full", "QuotaExceededError");
+      if (key === "miden.bridge.ui.activities.v3") throw new DOMException("Storage full", "QuotaExceededError");
       setItem.call(this, key, value);
     };
   });
+  const transferUrl = page.url();
   await bridge.confirmPreflight();
-  await bridge.waitForActivityPage();
   await expect(page.getByRole("article", { name: "Transfer receipt" })).toBeVisible();
+  await expect(page).toHaveURL(transferUrl);
   await expect(page.getByRole("alert").filter({ hasText: "This receipt could not be saved" }))
     .toContainText("Download it before refreshing or closing this tab");
   await expect(page.getByText("Safe to leave.", { exact: false })).toBeHidden();
-  expect(await page.evaluate(() => localStorage.getItem("miden.bridge.ui.activities.v2"))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem("miden.bridge.ui.activities.v3"))).toBeNull();
 
-  const receiptUrl = page.url();
-  await page.getByRole("link", { name: "New transfer", exact: true }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await page.goBack();
-  await expect(page).toHaveURL(receiptUrl);
-  await expect(page.getByRole("article", { name: "Transfer receipt" })).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download receipt" }).click();
   const download = await downloadPromise;
   const receipt = JSON.parse(await readFile((await download.path())!, "utf8"));
   expect(receipt).toMatchObject({
-    id: new URL(receiptUrl).pathname.split("/").at(-1),
     sourceTxHash: `0x${"ab".repeat(32)}`,
     amount: "0.01",
     environment: "testnet",
@@ -285,4 +279,8 @@ test("an unsaved receipt survives client navigation and can be downloaded", asyn
   });
   expect(download.suggestedFilename()).toBe(`miden-bridge-${receipt.id}.json`);
   await page.screenshot({ path: testInfo.outputPath("unsaved-receipt.png"), fullPage: true, animations: "disabled" });
+  await page.getByRole("link", { name: "Activity", exact: true }).click();
+  await page.locator(`a[href="/activity/${receipt.id}"]`).click();
+  await expect(page.getByRole("article", { name: "Transfer receipt" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download receipt" })).toBeVisible();
 });

@@ -1,0 +1,63 @@
+diff --git a/node_modules/@reown/appkit-controllers/dist/esm/src/utils/WalletConnectUtil.js b/node_modules/@reown/appkit-controllers/dist/esm/src/utils/WalletConnectUtil.js
+index d1813ad..167f79c 100644
+--- a/node_modules/@reown/appkit-controllers/dist/esm/src/utils/WalletConnectUtil.js
++++ b/node_modules/@reown/appkit-controllers/dist/esm/src/utils/WalletConnectUtil.js
+@@ -303,7 +303,7 @@ export const WcHelpersUtil = {
+              */
+             universalProvider.on('accountsChanged', (accounts) => {
+                 try {
+-                    const allAccounts = universalProvider.session?.namespaces?.[namespace]?.accounts || [];
++                    const allAccounts = WcHelpersUtil.getWalletConnectCaipAccounts(universalProvider, namespace);
+                     const defaultChain = universalProvider.rpcProviders?.[namespace]?.getDefaultChain();
+                     const parsedAccounts = accounts
+                         .map(account => {
+@@ -340,6 +340,15 @@ export const WcHelpersUtil = {
+             });
+         }
+     },
++    getWalletConnectCaipAccounts(universalProvider, namespace) {
++        const namespaces = universalProvider?.session?.namespaces;
++        const accounts = namespaces?.[namespace]?.accounts ?? [];
++        if (namespace === 'near') {
++            // NEAR wallets can approve Mainnet under a chain-scoped key. Keep the grants intact.
++            return [...(namespaces?.['near:mainnet']?.accounts ?? []), ...accounts].filter(account => account.startsWith('near:mainnet:'));
++        }
++        return accounts;
++    },
+     /**
+      * Retrieves and parses the unique set of accounts for a given WalletConnect namespace.
+      * @param universalProvider - The UniversalProvider instance.
+@@ -348,8 +357,8 @@ export const WcHelpersUtil = {
+      */
+     getWalletConnectAccounts(universalProvider, namespace) {
+         const accountsAdded = new Set();
+-        const accounts = universalProvider?.session?.namespaces?.[namespace]?.accounts
+-            ?.map(account => ParseUtil.parseCaipAddress(account))
++        return WcHelpersUtil.getWalletConnectCaipAccounts(universalProvider, namespace)
++            .map(account => ParseUtil.parseCaipAddress(account))
+             .filter(({ address }) => {
+             if (accountsAdded.has(address.toLowerCase())) {
+                 return false;
+@@ -357,10 +366,6 @@ export const WcHelpersUtil = {
+             accountsAdded.add(address.toLowerCase());
+             return true;
+         });
+-        if (accounts && accounts.length > 0) {
+-            return accounts;
+-        }
+-        return [];
+     }
+ };
+ //# sourceMappingURL=WalletConnectUtil.js.map
+diff --git a/node_modules/@reown/appkit-controllers/dist/types/src/utils/WalletConnectUtil.d.ts b/node_modules/@reown/appkit-controllers/dist/types/src/utils/WalletConnectUtil.d.ts
+index 49cd81c..acd3aab 100644
+--- a/node_modules/@reown/appkit-controllers/dist/types/src/utils/WalletConnectUtil.d.ts
++++ b/node_modules/@reown/appkit-controllers/dist/types/src/utils/WalletConnectUtil.d.ts
+@@ -89,6 +89,7 @@ export declare const WcHelpersUtil: {
+      * @param params - The listener parameters including handlers for connect, disconnect, etc.
+      */
+     listenWcProvider({ universalProvider, namespace, onConnect, onDisconnect, onAccountsChanged, onChainChanged, onDisplayUri }: ListenWcProviderParams): void;
++    getWalletConnectCaipAccounts(universalProvider: UniversalProvider | undefined, namespace: ChainNamespace): string[];
+     /**
+      * Retrieves and parses the unique set of accounts for a given WalletConnect namespace.
+      * @param universalProvider - The UniversalProvider instance.

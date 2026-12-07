@@ -2,7 +2,8 @@
 
 import { EmptyState, FormAlert } from "./ui/Feedback";
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { routesForEnvironment } from "../../bridge/core/routes";
 import { bridgeProviders } from "../../bridge/providers/registry";
 import type { BridgeEnvironment } from "../../config/environment";
@@ -18,8 +19,12 @@ import { useBridgeDraft, type DraftAction } from "./bridge/use-bridge-draft";
 import { useBridgeTransfer } from "./bridge/use-bridge-transfer";
 import { useBridgeWallets } from "./bridge/use-bridge-wallets";
 
+const ActivityDetail = dynamic(() => import("./ActivityDetail").then(module => module.ActivityDetail));
+
 export function BridgeExperience() {
   const environment = useBridgeEnvironment();
+  const [unsavedReceiptId, setUnsavedReceiptId] = useState<string>();
+  if (unsavedReceiptId) return <ActivityDetail id={unsavedReceiptId} onLeave={() => setUnsavedReceiptId(undefined)} />;
   if (!routesForEnvironment(environment).some(route => !route.disabled && !bridgeProviders[route.provider].disabled)) {
     return (
       <EmptyState>
@@ -28,13 +33,13 @@ export function BridgeExperience() {
       </EmptyState>
     );
   }
-  return <BridgeForm key={environment} environment={environment} />;
+  return <BridgeForm key={environment} environment={environment} showUnsavedReceipt={setUnsavedReceiptId} />;
 }
 
-function BridgeForm({ environment }: { environment: BridgeEnvironment }) {
+function BridgeForm({ environment, showUnsavedReceipt }: { environment: BridgeEnvironment; showUnsavedReceipt: (id: string) => void }) {
   const { draft, dispatch } = useBridgeDraft(environment);
   const wallets = useBridgeWallets(draft.route);
-  const transfer = useBridgeTransfer(draft, wallets, environment);
+  const transfer = useBridgeTransfer(draft, wallets, environment, showUnsavedReceipt);
   const panelsRef = useRef<HTMLDivElement>(null);
   const quotedRoute = selectedProviderQuote(draft.route, transfer.quote.providers.offers)?.route;
   const selectionLocked = Boolean(transfer.review) || transfer.isSubmitting;
@@ -60,12 +65,12 @@ function BridgeForm({ environment }: { environment: BridgeEnvironment }) {
   function handlePrimaryAction() {
     switch (transfer.cta.action) {
       case "connect-source":
-        if (draft.route.mode === "receive") void wallets.openEvmWallet();
+        if (draft.route.mode === "receive") void wallets.openExternalWallet();
         else connectMiden();
         break;
       case "connect-destination":
         if (draft.route.mode === "receive") connectMiden();
-        else void wallets.openEvmWallet();
+        else void wallets.openExternalWallet();
         break;
       case "review":
         transfer.openReview();
