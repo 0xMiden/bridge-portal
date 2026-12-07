@@ -149,6 +149,19 @@ it("restores a final NEP-141 source failure without dropping its hash-bound evid
     near: { status: "FAILED", sourceOutcome: { hash, status: "failed" } } });
 });
 
+it("repairs an older NEP-141 failure with a confirmed matching deposit", () => {
+  const route = findBridgeRoute("mainnet:near-near-usdc-to-miden-usdcx")!;
+  const quote = nearQuoteSchema.parse(nearMainnetQuotes.receive.prepared);
+  const hash = "3qbR1eZRqXUWroWKKYhbDmR3FfqTHfqSU8zZSxtANzYh";
+  const receipt = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "FAILED", notification: "pending",
+      sourceOutcome: { hash, status: "confirmed" } } });
+  saveActivities([receipt]);
+  const [restored] = loadStoredActivities();
+  expect(restored.near).toMatchObject({ status: "FAILED", sourceOutcome: { hash, status: "confirmed" } });
+  expect(restored.failureLeg).toBe("destination");
+});
+
 describe("route preferences", () => {
   it.each([
     "mainnet:agglayer:ethereum:0x2260fac5e5542a773aa44fbcfedf7c193bc2c599:receive",

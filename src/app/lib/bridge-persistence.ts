@@ -10,7 +10,7 @@ import { type Activity } from "./bridge-presentation";
 
 import type { BridgeEnvironment } from "../../config/environment";
 import { nearMidenAddress, nearOperationSchema, nearQuoteSchema } from "../../bridge/providers/near/schema";
-import { awaitsNearDeposit, hasFinalizedNearEvmSource, nearExpectedAmount } from "../../bridge/providers/near/operation";
+import { awaitsNearDeposit, hasFinalizedNearEvmSource, nearExpectedAmount, nearSourceFailureLeg } from "../../bridge/providers/near/operation";
 import { nearReceiptAssets, nearTrackingInput, verifySignedNearQuote } from "../../bridge/providers/near/quote";
 import { nearAccountId } from "../../bridge/near/chain";
 import { isEvmAsset, sameAsset } from "../../bridge/core/assets";
@@ -143,6 +143,8 @@ function normalizeStoredActivity(activity: Activity): Activity | undefined {
       }
     }
     activity = { ...activity, near };
+    const nearLeg = nearSourceFailureLeg({ ...activity, routeSnapshot });
+    if (nearLeg) activity = { ...activity, failureLeg: nearLeg };
     // Older receipts reused receivedAmount for the quote before settlement.
     // A differing final amount is known to be actual. Recheck ambiguous ones.
     if (!operation.data.statusUpdatedAt && activity.receivedAmount !== undefined &&

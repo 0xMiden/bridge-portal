@@ -3,7 +3,9 @@ import { base58 } from "@scure/base";
 import { sha256 } from "@noble/hashes/sha256";
 import { KeyPair, Signature, SignedTransaction, Transaction } from "near-api-js";
 import { findBridgeRoute } from "../../core/routes";
-import { activityState, applyActivityPatch } from "../../activity";
+import { ActivityStore, activityState, applyActivityPatch } from "../../activity";
+import { activityPersistence, loadStoredActivities, saveActivities } from "../../../app/lib/bridge-persistence";
+import { activityDetailFor } from "../../../app/lib/activity-detail-presentation";
 import type { TransferSubmission } from "../../core/submission";
 import { createActivity } from "../../../app/lib/bridge-presentation";
 import type { NearWalletProvider } from "../../../wallets/near/wallet";
@@ -241,6 +243,58 @@ it("checks final NEAR source failure when 1Click is unavailable after reporting 
   const observed = await nearMonitor.observe(activity, new AbortController().signal);
   expect(observed.patch).toMatchObject({ failureLeg: "source",
     near: { sourceOutcome: { hash, status: "failed" } } });
+});
+
+it("keeps a finalized NEAR deposit complete when 1Click is unavailable after failure", async () => {
+  const activity = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "FAILED", notification: "pending" } });
+  vi.stubGlobal("fetch", async (url: string) => url === "/api/near/status"
+    ? Response.json({}, { status: 503 }) : Response.json({ result: {
+      final_execution_status: "FINAL", transaction: { hash, signer_id: sender, receiver_id: contract },
+      status: { SuccessValue: "" },
+    } }));
+  const observed = await nearMonitor.observe(activity, new AbortController().signal);
+  const resolved = applyActivityPatch(activity, observed.patch);
+  expect(resolved.near?.sourceOutcome).toMatchObject({ hash, status: "confirmed" });
+  expect(resolved.failureLeg).toBe("destination");
+  expect(nearMonitor.canPoll(resolved, true)).toBe(false);
+  const progress = activityDetailFor(resolved).progress;
+  expect(progress.kind).toBe("tracked");
+  if (progress.kind !== "tracked") throw new Error("Expected tracked NEAR receipt");
+  expect(progress.milestones[1].state).toBe("done");
+  expect(progress.milestones[2].state).toBe("failed");
+});
+
+it.each(["outcome first", "failure first"])("keeps NEAR source success across %s tab replay", async order => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("window", { localStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } });
+  vi.stubGlobal("navigator", { locks: { request: async (_name: string, callback: () => Promise<void>) => callback() } });
+  const activity = createActivity(route, "20", { sourceTxHash: hash,
+    near: { quote, submission: "attempted", status: "PENDING_DEPOSIT", notification: "pending" } });
+  saveActivities([activity]);
+  const tab = new ActivityStore(activityPersistence);
+  const peer = new ActivityStore(activityPersistence);
+  await tab.sync(); await peer.sync();
+  const confirmed = { near: { ...activity.near!, status: "PROCESSING" as const,
+    statusUpdatedAt: quote.timestamp, sourceOutcome: { hash, status: "confirmed" as const } } };
+  const failed = { near: { ...activity.near!, status: "FAILED" as const,
+    statusUpdatedAt: new Date(Date.parse(quote.timestamp) + 1_000).toISOString() } };
+  tab.patch(activity.id, order === "outcome first" ? confirmed : failed);
+  await tab.sync();
+  const merged = peer.patch(activity.id, order === "outcome first" ? failed : confirmed);
+  expect(merged?.failureLeg).toBe("destination");
+  await peer.sync();
+  const [reloaded] = loadStoredActivities();
+  expect(reloaded.near).toMatchObject({ status: "FAILED", sourceOutcome: { hash, status: "confirmed" } });
+  expect(reloaded.failureLeg).toBe("destination");
+  const progress = activityDetailFor(reloaded).progress;
+  expect(progress.kind).toBe("tracked");
+  if (progress.kind !== "tracked") throw new Error("Expected tracked NEAR receipt");
+  expect(progress.milestones[1].state).toBe("done");
+  expect(progress.milestones[2].state).toBe("failed");
 });
 
 it("attributes a 1Click failure to delivery after matching final NEAR source success", async () => {

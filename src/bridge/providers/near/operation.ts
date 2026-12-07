@@ -17,6 +17,15 @@ export function needsNearSourceOutcome({ mode, near, routeSnapshot, sourceTxHash
     near?.sourceOutcome?.hash !== sourceTxHash;
 }
 
+/** A finalized NEAR deposit identifies which leg failed even if 1Click was unavailable. */
+export function nearSourceFailureLeg({ near, sourceTxHash, routeSnapshot }:
+  Pick<BridgeActivity, "near" | "sourceTxHash" | "routeSnapshot">) {
+  if (routeSnapshot?.source.kind !== "nep141" || near?.status !== "FAILED" ||
+      !sourceTxHash || near.sourceOutcome?.hash !== sourceTxHash) return;
+  if (near.sourceOutcome.status === "confirmed") return "destination";
+  if (near.sourceOutcome.status === "failed") return "source";
+}
+
 export function isNearEvmDeposit({ mode, routeSnapshot }: BridgeActivity) {
   return mode === "receive" && isEvmAsset(routeSnapshot?.source);
 }
@@ -140,6 +149,7 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
     sourceTxHash: evm.sourceTxHash, sourceOriginalTxHash: evm.sourceOriginalTxHash, sourceTxAt: evm.sourceTxAt, txHash: evm.txHash,
     failureLeg: near.status === "FAILED" && evm.finalizedEvmTxHash ? evm.failed ? "source" : "destination" : activity.failureLeg,
   } as const;
+  const nearLeg = nearSourceFailureLeg({ ...activity, near, sourceTxHash: sourceHash });
   const sourceNetwork = activity.routeSnapshot?.source.network;
   const replacement = patch.sourceTxHash && activity.sourceTxHash && (sourceNetwork === "solana" || sourceNetwork === "near"
     ? patch.sourceTxHash !== activity.sourceTxHash : patch.sourceTxHash.toLowerCase() !== activity.sourceTxHash.toLowerCase());
@@ -152,8 +162,9 @@ export function mergeNearActivityPatch(activity: Activity, patch: Partial<Activi
       destinationTxHash: activity.destinationTxHash ?? patch.destinationTxHash,
       midenTxId: activity.midenTxId ?? patch.midenTxId,
       receivedAmount: activity.receivedAmount ?? (near.status === "SUCCESS" ? patch.receivedAmount : undefined),
-      ...evmSource,
+      ...evmSource, ...(nearLeg ? { failureLeg: nearLeg } : {}),
     };
   }
-  return { ...patch, near, sourceOriginalTxHash: activity.sourceOriginalTxHash ?? patch.sourceOriginalTxHash ?? (replacement ? activity.sourceTxHash : undefined), ...evmSource };
+  return { ...patch, near, sourceOriginalTxHash: activity.sourceOriginalTxHash ?? patch.sourceOriginalTxHash ?? (replacement ? activity.sourceTxHash : undefined),
+    ...evmSource, ...(nearLeg ? { failureLeg: nearLeg } : {}) };
 }
