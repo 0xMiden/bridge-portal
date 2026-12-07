@@ -74,7 +74,7 @@ for (const outcome of ["approved", "declined"] as const) {
     const payment = { wallet: "bitcoin", method: "sendTransfer",
       params: [{ recipients: [{ address: prepared.quote.depositAddress, amount: 100000 }] }] };
     const review = await openBitcoinReview(page, "receive", "MetaMask");
-    await expect(page.locator('[data-side="source"] .balance-line')).toHaveText("Address balance 0.00001234 BTC");
+    await expect(page.locator('[data-side="source"] .balance-line')).toHaveText("Available <0.0001 BTC");
     await expect(review).toContainText(prepared.quoteRequest.refundTo);
     await page.route("**/api/near/status", route => route.fulfill({ json: {
       correlationId: "metamask-deposit", quoteResponse: prepared, status: "PENDING_DEPOSIT",

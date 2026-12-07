@@ -41,8 +41,7 @@ export function useBridgeWallets(route: BridgeRoute) {
   const balanceAddress = asset.network === "bitcoin" ? bitcoinWallet.paymentAddress : evmAddress;
   const balance = useExternalBalance(balanceAddress, asset.network === "bitcoin" ? asset : evmToken);
   const amount = balance.balance;
-  const balanceLabel = amount
-    ? `${asset.network === "bitcoin" ? amount.balance : compactTokenAmount(amount.balance)} ${amount.symbol}` : "";
+  const balanceLabel = amount ? `${compactTokenAmount(amount.balance)} ${amount.symbol}` : "";
   const balanceUnavailable = Boolean(balance.error) && !balance.loading;
   const balanceText = balanceAddress ? balanceLabel || (balanceUnavailable ? "Balance unavailable" : "Loading balance…") : "";
 

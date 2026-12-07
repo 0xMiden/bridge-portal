@@ -12,8 +12,8 @@ test("Bitcoin address balance follows the connected account and distinguishes ze
   await installBitcoinWallet(page, initial);
   await selectBitcoinRoute(page, "receive");
   await page.route(`https://mempool.space/api/address/${initial}`, route => route.fulfill({ json: {
-    chain_stats: { funded_txo_sum: 2100, spent_txo_sum: 800 },
-    mempool_stats: { funded_txo_sum: 200, spent_txo_sum: 266 },
+    chain_stats: { funded_txo_sum: 15_000_000, spent_txo_sum: 2_000_000 },
+    mempool_stats: { funded_txo_sum: 1_000_000, spent_txo_sum: 1_654_322 },
   } }));
   await page.route(`https://mempool.space/api/address/${empty}`, route => route.fulfill({ json: {
     chain_stats: { funded_txo_sum: 1200, spent_txo_sum: 1200 },
@@ -24,12 +24,12 @@ test("Bitcoin address balance follows the connected account and distinguishes ze
   const balance = page.locator('[data-side="source"] .balance-line');
   await expect(balance).toBeEmpty();
   await connectBitcoinWallet(page);
-  await expect(balance).toHaveText("Address balance 0.00001234 BTC");
+  await expect(balance).toHaveText("Available 0.1234 BTC");
   await page.getByRole("button", { name: "Bitcoin wallet menu" }).click();
-  await expect(page.getByRole("menu")).toContainText("0.00001234 BTC");
+  await expect(page.getByRole("menu")).toContainText("0.1234 BTC");
   await page.keyboard.press("Escape");
   await page.evaluate(address => window.testBitcoinWallet.changeAccounts([address]), empty);
-  await expect(balance).toHaveText("Address balance 0 BTC");
+  await expect(balance).toHaveText("Available 0 BTC");
   await page.evaluate(address => window.testBitcoinWallet.changeAccounts([address]), unavailable);
   await expect(balance).toHaveText("Balance unavailable");
   await page.evaluate(() => window.testBitcoinWallet.changeAccounts([]));
