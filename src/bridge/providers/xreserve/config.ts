@@ -2,7 +2,6 @@ import { currentBridgeConfig, type BridgeConfig } from "../../../config/bridge-c
 import { parseAbi, type Address } from "viem";
 import { evmNetworks } from "../../../config/evm-networks";
 import type { EvmAsset, EvmNetwork } from "../../core/assets";
-export { arcTestnet } from "../../../config/arc";
 
 export function arcConfig(deployment: BridgeConfig = currentBridgeConfig("testnet")) {
   const network: "arc" | "arc-testnet" = deployment.environment === "mainnet" ? "arc" : "arc-testnet";
