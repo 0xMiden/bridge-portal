@@ -24,5 +24,5 @@ export function useSolanaWallet(requirePayment: boolean) {
       throw new Error("Your Solana wallet changed. Connect the reviewed mainnet account and review again.");
     }
   }
-  return { connected: account.isConnected, address, provider, connection, info, valid, warning, assertAccount };
+  return { connected: account.isConnected, address, balanceAddress: onMainnet ? address : "", provider, connection, info, valid, warning, assertAccount };
 }

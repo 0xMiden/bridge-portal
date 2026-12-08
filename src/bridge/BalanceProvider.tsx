@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { BalanceStore } from "./balance-store";
 import { midenBalanceKey } from "./miden-balances";
-import { SEPOLIA_ETH, type BridgeAsset, type EvmAsset, type MidenAsset } from "./core/assets";
+import type { BridgeAsset, MidenAsset } from "./core/assets";
 
 const BalanceContext = createContext<BalanceStore | null>(null);
 
@@ -38,13 +38,11 @@ export function useMidenBalance(account: string, asset: MidenAsset | undefined) 
   return { ...result, balance: asset ? result.balances?.[midenBalanceKey(account, asset)] : undefined };
 }
 
-export function useExternalBalance(account: string, asset?: EvmAsset | Extract<BridgeAsset, { network: "bitcoin" }>) {
+export function useExternalBalance(account: string, asset: BridgeAsset) {
   const store = useBalanceStore();
-  const query = useQuery(asset?.network === "bitcoin"
-    ? store.bitcoinQuery(account)
-    : store.evmQuery(asset ? account : "", asset ?? SEPOLIA_ETH));
+  const query = useQuery(store.externalQuery(account, asset));
   return {
-    balance: query.isError || !account || !asset ? undefined : query.data,
+    balance: query.isError ? undefined : query.data,
     loading: query.isFetching,
     error: query.error,
   };

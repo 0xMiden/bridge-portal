@@ -1,9 +1,13 @@
 import type { Page } from "@playwright/test";
 import { decodeFunctionData, encodeFunctionResult, parseAbi, parseUnits } from "viem";
+import { assetKey } from "../../src/bridge/core/assets";
+import { bridgeRoutes, externalAsset } from "../../src/bridge/core/routes";
 import { currentBridgeConfig } from "../../src/config/bridge-config";
 import { arcConfig, xReserveAbi } from "../../src/bridge/providers/xreserve/config";
 import { arcRecipient } from "../../src/bridge/providers/xreserve/deposit-terms";
 import { recoveryAbi } from "../../src/bridge/providers/epoch/recovery";
+
+const balanceAssets = new Map(bridgeRoutes.map(externalAsset).map(asset => [assetKey(asset), asset]));
 
 // Intercept remote boundaries while the browser runs the production application.
 export async function stubNetwork(
@@ -31,11 +35,11 @@ export async function stubNetwork(
     }),
   );
 
-  await page.route("**/api/evm/*/balance**", (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const balance = params.has("token") ? usdcBalance : "1";
-    const decimals = Number(params.get("decimals") ?? 18);
-    return route.fulfill({ json: { balance, balanceRaw: parseUnits(balance, decimals).toString() } });
+  await page.route("**/api/balance?**", (route) => {
+    const asset = balanceAssets.get(new URL(route.request().url()).searchParams.get("asset") ?? "");
+    if (!asset) return route.fulfill({ status: 400, json: { error: "Invalid asset" } });
+    const balance = asset.kind === "erc20" ? usdcBalance : "1";
+    return route.fulfill({ json: { balanceRaw: parseUnits(balance, asset.decimals).toString() } });
   });
 
   await page.route("**/api/evm/sepolia/transaction**", (route) =>

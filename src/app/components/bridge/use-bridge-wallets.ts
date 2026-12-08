@@ -32,12 +32,6 @@ export function useBridgeWallets(route: BridgeRoute) {
   const midenAccount = miden.connected ? miden.address : "";
   const midenToken = [route.source, route.destination].find(asset => asset.kind === "miden");
   const midenBalance = useMidenBalance(midenAccount, midenToken);
-  const balanceAddress = asset.network === "bitcoin" ? bitcoinWallet.paymentAddress : evmAddress;
-  const balance = useExternalBalance(balanceAddress, asset.network === "bitcoin" ? asset : evmToken);
-  const amount = balance.balance;
-  const balanceLabel = amount ? `${compactTokenAmount(amount.balance)} ${amount.symbol}` : "";
-  const balanceUnavailable = Boolean(balance.error) && !balance.loading;
-  const balanceText = balanceAddress ? balanceLabel || (balanceUnavailable ? "Balance unavailable" : "Loading balance…") : "";
 
   function externalWallet() {
     if (asset.network === "near") return {
@@ -55,12 +49,18 @@ export function useBridgeWallets(route: BridgeRoute) {
     if (!evmToken) throw new Error("Unsupported wallet network.");
     return {
       family: "evm" as const, namespace: "eip155" as const, connected: Boolean(evmAddress), address: evmAddress,
+      balanceAddress: evmAddress,
       provider: walletProvider, info: walletInfo, network: evmNetworks[evmToken.network],
       networkLabel: evmNetworks[evmToken.network].name, explorer: evmNetworks[evmToken.network].blockExplorers.default,
       warning: "",
     };
   }
-  const external = externalWallet();
+  const { balanceAddress, ...external } = externalWallet();
+  const balance = useExternalBalance(balanceAddress, asset);
+  const amount = balance.balance;
+  const balanceLabel = amount ? `${compactTokenAmount(amount)} ${asset.symbol}` : "";
+  const balanceUnavailable = Boolean(balance.error) && !balance.loading;
+  const balanceText = balanceAddress ? balanceLabel || (balanceUnavailable ? "Balance unavailable" : "Loading balance…") : "";
 
   async function openExternalWallet() {
     setError("");

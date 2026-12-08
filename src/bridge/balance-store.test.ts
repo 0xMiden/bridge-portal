@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver, focusManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BalanceStore } from "./balance-store";
-import { ARC_USDC, MIDEN_ETH, MIDEN_USDC, SEPOLIA_ETH, SEPOLIA_USDC } from "./core/assets";
+import { MIDEN_ETH, MIDEN_USDC, SEPOLIA_USDC } from "./core/assets";
 import { midenBalanceKey } from "./miden-balances";
 vi.mock("./miden-rpc", () => ({ getMidenFaucetMetadata: vi.fn(async () => null) }));
 
@@ -175,27 +175,29 @@ describe("private balance sessions", () => {
 });
 
 describe("public token balances", () => {
-  const evmAccount = "0x1111111111111111111111111111111111111111";
+  const evmAccount = "0xAb11111111111111111111111111111111111111";
 
   it("shares reads for a token, isolates native ETH and other accounts, and invalidates the minted token", async () => {
-    const request = vi.fn(async (url: string) => Response.json(url.includes("token=")
+    const request = vi.fn(async (url: string) => Response.json(url.includes("erc20")
       ? { balanceRaw: "2500000000000000000" }
       : { balanceRaw: "750000000000000000" }));
     vi.stubGlobal("fetch", request);
-    const usdc = store.evmQuery(evmAccount, SEPOLIA_USDC);
-    const eth = store.evmQuery(evmAccount, SEPOLIA_ETH);
-    const results = await Promise.all([client.fetchQuery(usdc), client.fetchQuery(usdc), client.fetchQuery(eth)]);
-    expect(results.map((result) => result.balance)).toEqual(["2.5", "2.5", "0.75"]);
+    const usdc = store.externalQuery(evmAccount, SEPOLIA_USDC);
+    const eth = store.externalQuery(evmAccount, { network: "sepolia", kind: "native", symbol: "ETH", decimals: 18 });
+    const results = await Promise.all([
+      client.fetchQuery(usdc), client.fetchQuery(store.externalQuery(evmAccount.toLowerCase(), SEPOLIA_USDC)), client.fetchQuery(eth),
+    ]);
+    expect(results).toEqual(["2.5", "2.5", "0.75"]);
     expect(request).toHaveBeenCalledTimes(2);
     const url = new URL(request.mock.calls[0][0], "http://localhost");
-    expect(url.searchParams.get("token")).toBe(SEPOLIA_USDC.address);
-    expect(url.searchParams.get("decimals")).toBe("18");
-    expect(client.getQueryData(store.evmQuery("0x2222222222222222222222222222222222222222", SEPOLIA_USDC).queryKey)).toBeUndefined();
+    expect(url.searchParams.get("address")).toBe(evmAccount.toLowerCase());
+    expect(url.searchParams.get("asset")).toBe(`sepolia:erc20:${SEPOLIA_USDC.address.toLowerCase()}`);
+    expect(client.getQueryData(store.externalQuery("0x2222222222222222222222222222222222222222", SEPOLIA_USDC).queryKey)).toBeUndefined();
 
-    await store.invalidateSepolia(evmAccount, SEPOLIA_USDC);
+    await store.invalidateExternal(evmAccount, SEPOLIA_USDC);
     request.mockResolvedValue(Response.json({ balanceRaw: "4500000000000000000" }));
-    expect((await client.fetchQuery(usdc)).balance).toBe("4.5");
-    expect((await client.fetchQuery(eth)).balance).toBe("0.75");
+    expect(await client.fetchQuery(usdc)).toBe("4.5");
+    expect(await client.fetchQuery(eth)).toBe("0.75");
     expect(request).toHaveBeenCalledTimes(3);
   });
 
@@ -204,21 +206,20 @@ describe("public token balances", () => {
     { status: 200, payload: {} },
   ])("keeps an unavailable balance distinct from zero ($status)", async ({ status, payload }) => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(payload, { status })));
-    const query = store.evmQuery(evmAccount, SEPOLIA_USDC);
+    const query = store.externalQuery(evmAccount, SEPOLIA_USDC);
     await expect(client.fetchQuery(query)).rejects.toThrow();
     expect(client.getQueryData(query.queryKey)).toBeUndefined();
   });
-});
 
-
-it("reads Arc USDC with six decimals without reusing Sepolia's token balance", async () => {
-  const request = vi.fn(async (url: string) => Response.json({ balanceRaw: url.startsWith("/api/evm/arc-testnet/") ? "1234567" : "2500000000000000000" }));
-  vi.stubGlobal("fetch", request);
-  const [arc, sepolia] = await Promise.all([
-    client.fetchQuery(store.evmQuery(account, ARC_USDC)),
-    client.fetchQuery(store.evmQuery(account, SEPOLIA_USDC)),
-  ]);
-  expect(arc.balance).toBe("1.234567");
-  expect(sepolia.balance).toBe("2.5");
-  expect(request).toHaveBeenCalledTimes(2);
+  it("reads Arc USDC with six decimals without reusing Sepolia's token balance", async () => {
+    const request = vi.fn(async (url: string) => Response.json({ balanceRaw: url.includes("arc-testnet") ? "1234567" : "2500000000000000000" }));
+    vi.stubGlobal("fetch", request);
+    const [arc, sepolia] = await Promise.all([
+      client.fetchQuery(store.externalQuery(evmAccount, { ...SEPOLIA_USDC, network: "arc-testnet", decimals: 6 })),
+      client.fetchQuery(store.externalQuery(evmAccount, SEPOLIA_USDC)),
+    ]);
+    expect(arc).toBe("1.234567");
+    expect(sepolia).toBe("2.5");
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 });

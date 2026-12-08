@@ -35,7 +35,7 @@ export function useBridgeQuote(route: BridgeRoute, amount: string, wallets: Brid
   // Bitcoin wallets may spend coins from change addresses the bridge cannot see.
   const balance = wallets.external.family === "evm" ? wallets.external.balance?.balance : undefined;
   const insufficientBalance = route.mode === "receive" && wallets.external.connected && Boolean(balance) &&
-    Number(amount) > 0 && Number(amount) + (fees.charging === "additional" ? Number(live?.fee ?? 0) : 0) > Number(balance?.balance);
+    Number(amount) > 0 && Number(amount) + (fees.charging === "additional" ? Number(live?.fee ?? 0) : 0) > Number(balance);
 
   return {
     estimate, fees, query, live, providers, validation, balanceCap, capError, capBlocked, insufficientBalance,

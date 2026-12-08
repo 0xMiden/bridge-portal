@@ -73,8 +73,8 @@ export async function nearStorageDeposit(contract: string, recipient: string, si
   return z.object({ min: units }).parse(await tokenView(contract, "storage_balance_bounds", {}, signal)).min;
 }
 
-export async function nearTokenBalance(contract: string, account: string) {
-  return BigInt(units.parse(await tokenView(contract, "ft_balance_of", { account_id: account })));
+export async function nearTokenBalance(contract: string, account: string, signal?: AbortSignal) {
+  return BigInt(units.parse(await tokenView(contract, "ft_balance_of", { account_id: account }, signal)));
 }
 
 async function readAccessKey(account: string, publicKey: string, finality: "optimistic" | "final", signal?: AbortSignal) {

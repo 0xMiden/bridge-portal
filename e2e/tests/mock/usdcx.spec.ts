@@ -49,8 +49,8 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/xreserve/quote/validate", (route) => route.fulfill({
     json: { claimable: true, secondsRemaining: 120 },
   }));
-  await page.route("**/api/evm/*/balance**", (route) => route.fulfill({
-    json: { balance: "10.123456", balanceRaw: "10123456" },
+  await page.route("**/api/balance?**", (route) => route.fulfill({
+    json: { balanceRaw: "10123456" },
   }));
 });
 
@@ -150,7 +150,8 @@ test("USDCx joins the shared form with Arc balances, exact amounts and deposit r
   for (const symbol of ["USDC", "USDCx"]) {
     const selector = page.getByRole("button", { name: `${symbol} — change token`, exact: true });
     await selector.press("ArrowDown");
-    const options = page.getByRole("listbox", { name: "Token", exact: true }).getByRole("option");
+    const menu = page.getByRole("listbox", { name: "Token", exact: true });
+    const options = menu.getByRole("option");
     await expect(options).toHaveCount(1);
     await expect(options).toContainText(symbol);
     const search = page.getByRole("searchbox", { name: "Search tokens by name or symbol" });
@@ -158,6 +159,7 @@ test("USDCx joins the shared form with Arc balances, exact amounts and deposit r
     await search.press("ArrowDown");
     await expect(options).toBeFocused();
     await options.press("Enter");
+    await expect(menu).toBeHidden();
     await expect(selector).toBeFocused();
   }
   const origin = page.getByRole("combobox", { name: "Origin chain", exact: true });

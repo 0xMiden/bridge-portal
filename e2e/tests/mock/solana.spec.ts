@@ -28,6 +28,7 @@ async function review(page: Page, mode: "send" | "receive") {
   await page.locator('[data-wallet="miden"] .wallet-pill').click();
   await page.getByRole("menuitem", { name: "Connect wallet", exact: true }).click();
   await connectSolanaWallet(page);
+  await expect(externalPanel.locator(".balance-line")).toHaveText(`Available 1 ${symbol}`);
   await page.getByRole("textbox", { name: "Amount", exact: true }).fill(prepared.quote.amountInFormatted);
   await page.getByRole("button", { name: "Review transfer", exact: true }).click();
   return page.getByRole("dialog");
