@@ -84,8 +84,6 @@ export type BridgeActivity = {
   /** Owner tags for per-account filtering of account-derived history. */
   evmAddress?: string;
   midenAccount?: string;
-  /** Source-relative ordering hint (higher = newer) for merged remote history. */
-  sortKey?: number;
   updatedAt: number;
   /** When each leg's transaction was first recorded (epoch ms). A bridge transfer
    * is two transactions — one per chain — so the receipt times them separately;

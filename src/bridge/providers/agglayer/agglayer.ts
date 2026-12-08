@@ -86,8 +86,3 @@ export function buildDepositTransaction({
     destinationAddress,
   };
 }
-
-export function bridgeStatusUrl(destinationAddress: string, recovery?: BridgeConfig) {
-  const AGGLAYER_TESTNET = agglayerConfig(recovery);
-  return `${AGGLAYER_TESTNET.bridgeServiceApi}/bridges/${destinationAddress}?limit=1&offset=0`;
-}

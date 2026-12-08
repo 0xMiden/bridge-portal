@@ -6,8 +6,6 @@ import { midenNetworks } from "../../config/environment";
 import { evmNetworks } from "../../config/evm-networks";
 import type { BridgeAsset, BridgeNetwork } from "../../bridge/core/assets";
 import { activityRoute, type BridgeRoute } from "../../bridge/core/routes";
-import { SEPOLIA_NETWORK } from "../../config/sepolia";
-import { arcTestnet } from "../../config/arc";
 import { type ActivityStatus } from "../../bridge/core/activity-status";
 import type { BridgeActivity, BridgeQuote, FlowMode } from "../../bridge/core/models";
 import {
@@ -54,12 +52,6 @@ export const modes: Record<
 export const bitcoinExplorer = { name: "mempool.space", url: "https://mempool.space" };
 export const solanaExplorer = { name: "Solana Explorer", url: "https://explorer.solana.com" };
 
-export const explorerUrls = {
-  sepolia: SEPOLIA_NETWORK.explorerUrl,
-  arc: arcTestnet.blockExplorers.default.url,
-  miden: "https://testnet.midenscan.com",
-};
-
 export const networkLabels: Record<BridgeNetwork, string> = {
   near: "NEAR",
   bitcoin: "Bitcoin",
@@ -75,10 +67,6 @@ export const networkLabels: Record<BridgeNetwork, string> = {
 };
 
 export const tokenNames: Record<string, string> = { USDC: "USD Coin", USDCx: "USDC-backed token", ETH: "Ether" };
-
-export function sourceAssetLabel(asset: BridgeAsset): string {
-  return asset.kind === "miden" && asset.symbol === "ETH" ? "Miden ETH" : asset.symbol;
-}
 
 export function sourceAccountLabel(asset?: BridgeAsset): string {
   return asset?.network === "bitcoin" ? "Refund to" : "From";
