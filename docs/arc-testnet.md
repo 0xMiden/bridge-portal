@@ -190,7 +190,7 @@ Run `npm test`, `npm run typecheck`, `npm run lint`, and `npm run check:wasm-siz
 independent Rust v0.17.1 reference. Reproduce the reference with:
 
 ```sh
-CARGO_TARGET_DIR=/tmp/arc-note-reference-target cargo +1.98.1 run --locked --manifest-path scripts/fixtures/arc-note-reference/Cargo.toml
+CARGO_TARGET_DIR=/tmp/arc-note-reference-target cargo +1.98.1 run --manifest-path scripts/fixtures/arc-note-reference/Cargo.toml
 ```
 
 The reference checks the current faucet/distributor with a fixed nonce:

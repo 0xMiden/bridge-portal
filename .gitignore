@@ -48,3 +48,6 @@ next-env.d.ts
 # cloudflare / opennext build artifacts
 .open-next/
 .wrangler/
+
+# regenerated when reproducing the Arc note reference
+/scripts/fixtures/arc-note-reference/Cargo.lock
