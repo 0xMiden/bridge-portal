@@ -8,7 +8,7 @@ test("switching chains shows loading until the balance resolves, and only failur
   const requested = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   let fail = false;
-  await page.route("**/api/evm/sepolia/balance**", async (route) => {
+  await page.route(url => url.pathname === "/api/balance" && url.searchParams.get("asset")?.startsWith("sepolia:") === true, async route => {
     requested.resolve();
     await release.promise;
     await route.fulfill(fail

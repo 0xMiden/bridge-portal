@@ -12,13 +12,15 @@ export function sameExternalAddress(asset: BridgeAsset, left: string, right: str
   return isEvmAsset(asset) ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
+export function isExternalAddress(asset: BridgeAsset, address: string): boolean {
+  if (isEvmAsset(asset)) return evmAddressSchema.safeParse(address).success;
+  if (asset.network === "solana") return solanaAddressSchema.safeParse(address).success;
+  if (asset.network === "near") return nearAccountId.safeParse(address).success;
+  return asset.network === "bitcoin" && isBitcoinAddress(address);
+}
+
 export function hasTransferAccounts(route: BridgeRoute, accounts: TransferAccounts): boolean {
-  if (!accounts.midenAccount || !accounts.externalAddress) return false;
-  const asset = externalAsset(route);
-  if (isEvmAsset(asset)) return evmAddressSchema.safeParse(accounts.externalAddress).success;
-  if (asset.network === "solana") return solanaAddressSchema.safeParse(accounts.externalAddress).success;
-  if (asset.network === "near") return nearAccountId.safeParse(accounts.externalAddress).success;
-  return asset.network === "bitcoin" && isBitcoinAddress(accounts.externalAddress);
+  return Boolean(accounts.midenAccount) && isExternalAddress(externalAsset(route), accounts.externalAddress);
 }
 
 export function sameTransferAccounts(route: BridgeRoute, left: TransferAccounts, right: TransferAccounts): boolean {

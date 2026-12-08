@@ -175,7 +175,7 @@ function RecoveryBalances({ sponsor, disconnecting }: { sponsor: Address; discon
           ...current, [recoveryLockKey(deposit)]: blockNumber,
         }));
         setConfirmed(action);
-        await queryClient.invalidateQueries(balances.evmQuery(sponsor, deposit.asset));
+        await balances.invalidateExternal(sponsor, deposit.asset);
       } catch (cause) {
         if (isUserRejection(cause)) return;
         setError(errorMessage(cause));

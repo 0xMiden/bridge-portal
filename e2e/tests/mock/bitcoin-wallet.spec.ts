@@ -11,15 +11,13 @@ test("Bitcoin address balance follows the connected account and distinguishes ze
   await stubNetwork(page);
   await installBitcoinWallet(page, initial);
   await selectBitcoinRoute(page, "receive");
-  await page.route(`https://mempool.space/api/address/${initial}`, route => route.fulfill({ json: {
-    chain_stats: { funded_txo_sum: 15_000_000, spent_txo_sum: 2_000_000 },
-    mempool_stats: { funded_txo_sum: 1_000_000, spent_txo_sum: 1_654_322 },
-  } }));
-  await page.route(`https://mempool.space/api/address/${empty}`, route => route.fulfill({ json: {
-    chain_stats: { funded_txo_sum: 1200, spent_txo_sum: 1200 },
-    mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
-  } }));
-  await page.route(`https://mempool.space/api/address/${unavailable}`, route => route.fulfill({ status: 503, body: "Unavailable" }));
+  await page.route(url => url.pathname === "/api/balance" && url.searchParams.get("asset") === "bitcoin:native:native", route => {
+    const address = new URL(route.request().url()).searchParams.get("address");
+    if (address === initial) return route.fulfill({ json: { balanceRaw: "12345678" } });
+    if (address === empty) return route.fulfill({ json: { balanceRaw: "0" } });
+    if (address === unavailable) return route.fulfill({ status: 503, body: "Unavailable" });
+    return route.fallback();
+  });
   await page.goto("/");
   const balance = page.locator('[data-side="source"] .balance-line');
   await expect(balance).toBeEmpty();

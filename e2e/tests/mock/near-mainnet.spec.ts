@@ -248,6 +248,7 @@ test("a NEAR deposit can be reviewed again after reload interrupts signing", asy
 
 test("a chain-scoped NEAR wallet with account access alone blocks deposits and can review a payout", async ({ page }) => {
   const peer = await start(page, "receive", ["near_getAccounts"], { namespace: "near:mainnet" });
+  await expect(page.locator('[data-side="source"] .balance-line')).toHaveText("Available 1 USDC");
   await expect(page.getByRole("region", { name: "Miden bridge", exact: true }).getByRole("alert")).toContainText("transaction signing");
   await expect(page.getByRole("button", { name: "Review transfer" })).toHaveCount(0);
   await page.route("**/api/near/quote", route => route.fulfill({ json: fixtures.send.preview }));

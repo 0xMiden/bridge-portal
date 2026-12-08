@@ -364,12 +364,16 @@ Miden testnet integration boundary.
 
 ### EVM reads and bridge providers
 
-All supported origins (Ethereum, Arc, Base, Arbitrum and their testnets)
-use `/api/evm/[network]/{balance,rpc,gas,transaction}`. The shared network registry
-selects the chain; the server RPC layer owns upstream configuration, timeouts
-and fallbacks. Balance responses use `balanceRaw` and `balance` for both native
-and ERC-20 assets. RPC accepts only public reads and simulations; signing and
-broadcasting stay with the connected wallet.
+Public wallet balances use `/api/balance` with the bridge asset and wallet address.
+The endpoint returns `balanceRaw` in the asset's smallest unit. It uses the
+existing EVM and NEAR RPCs, Mempool for Bitcoin payment addresses, and PublicNode
+for Solana. Solana token balances use the associated token account the bridge
+debits. Bread supplies Miden balances through the connected wallet.
+
+EVM reads and simulations use `/api/evm/[network]/{rpc,gas,transaction}`.
+The shared network registry selects the chain. The server RPC layer owns
+upstreams, timeouts, and fallbacks. Signing and broadcasting stay with the
+connected wallet.
 
 Bridge-specific operations stay under their provider: `/api/xreserve/quote`
 obtains a Circle forwarding quote, `/api/xreserve/quote/validate` checks its

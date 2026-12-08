@@ -42,5 +42,5 @@ export function useBitcoinWallet(requirePayment: boolean) {
     return payment;
   }
 
-  return { connected: account.isConnected, address, paymentAddress: validAccount ? address : "", provider, info, valid, warning, assertAccount };
+  return { connected: account.isConnected, address, balanceAddress: validAccount ? address : "", provider, info, valid, warning, assertAccount };
 }

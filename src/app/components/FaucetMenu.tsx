@@ -43,7 +43,7 @@ export function FaucetMenu() {
         account: address,
       });
       setStatus({ kind: "done", hash });
-      void balances.invalidateSepolia(address, SEPOLIA_USDC);
+      void balances.invalidateExternal(address, SEPOLIA_USDC);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Mint failed. Try again.";

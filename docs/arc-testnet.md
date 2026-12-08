@@ -146,11 +146,12 @@ execution rejects rounding, zero, exponent notation, and amounts beyond the
 Miden asset limit. Keep some Arc USDC for gas. Account and chain are checked
 again after approval and after deposit simulation.
 
-All origins share `/api/evm/[network]` for balances, RPC, gas and transactions.
+EVM origins share `/api/evm/[network]` for RPC, gas and transactions.
 Browser reads and simulations use its `/rpc` read-method allowlist; Arc uses
 `/api/evm/arc-testnet/rpc`. Wallet signing/broadcast never uses that proxy. Override
-`NEXT_PUBLIC_ARC_RPC_URL` at build time if needed. Public reads also back
-`/api/evm/arc-testnet/balance`; cached balances include network, account, and token identity.
+`NEXT_PUBLIC_ARC_RPC_URL` at build time if needed. The shared `/api/balance`
+endpoint uses the same RPC. Cached balances include the network, account, and
+token identity.
 
 The source hash is saved immediately after broadcast. The actual sender, nonce
 and call data are then captured without delaying navigation. While the source

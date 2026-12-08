@@ -69,10 +69,8 @@ export async function installMetaMaskBitcoinWallet(page: Page, address: string) 
 
 async function stubBitcoinBalance(page: Page) {
   // The connected address can hold less than the wallet's full account, which includes change addresses.
-  await page.route("https://mempool.space/api/address/*", route => route.fulfill({ json: {
-    chain_stats: { funded_txo_sum: 1234, spent_txo_sum: 0 },
-    mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
-  } }));
+  await page.route(url => url.pathname === "/api/balance" && url.searchParams.get("asset") === "bitcoin:native:native",
+    route => route.fulfill({ json: { balanceRaw: "1234" } }));
   await page.route("https://mempool.space/api/address/*/utxo", route => route.fulfill({ json: [
     { txid: "12".repeat(32), vout: 0, value: 1234, status: { confirmed: true } },
   ] }));

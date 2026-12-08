@@ -42,5 +42,5 @@ export function useNearWallet(requireSigning: boolean) {
       throw new Error("Your NEAR wallet changed. Reconnect and review the transfer again.");
     }
   }
-  return { connected: account.isConnected, address, provider, info, valid, warning, assertAccount };
+  return { connected: account.isConnected, address, balanceAddress: onMainnet ? address : "", provider, info, valid, warning, assertAccount };
 }
