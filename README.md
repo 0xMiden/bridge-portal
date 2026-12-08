@@ -77,9 +77,6 @@ npm run dev
 The dev server defaults to `http://localhost:3000/`. `GET /health` is liveness;
 `GET /health/deep` checks Sepolia, Miden RPC, Epoch, and AggLayer.
 
-The `/api/bridge/*` proxy defaults to `http://127.0.0.1:8080` for host
-development; override with `BRIDGE_API_BASE`.
-
 Ethereum wallet connection uses WalletConnect when
 `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` is set at build time. Leave it empty for
 local extension testing through `window.ethereum`.
@@ -93,7 +90,6 @@ automatically and require no wallet credentials. In brief:
 
 | Var | Scope | Purpose |
 | --- | --- | --- |
-| `BRIDGE_API_BASE` | server | Proxy target for `/api/bridge/*`. |
 | `NEAR_API_KEY` | server | NEAR 1Click partner credential; never expose it to the client. |
 | `ETHEREUM_RPC_URL` | server | Ethereum mainnet RPC. |
 | `ARC_MAINNET_RPC_URL` | server | Arc mainnet RPC. |
