@@ -186,16 +186,14 @@ A reminder after 15 minutes is not an SLA or evidence of relayer failure.
 ## Verification
 
 Run `npm test`, `npm run typecheck`, `npm run lint`, and `npm run check:wasm-size`.
-`npm run check:usdcx-note` runs the actual browser WASM in CI against an
-independent Rust v0.17.1 reference. Reproduce the reference with:
+`npm run check:usdcx-note` verifies that the browser WASM derives the note ID
+`0xc8ee349db41b2d9296564360ec5d0f9f72654a4c8238b74dcf21861a7a4ef2a5`
+for the fixed inputs and that changing the nonce or amount changes the ID.
 
-```sh
-CARGO_TARGET_DIR=/tmp/arc-note-reference-target cargo +1.98.1 run --manifest-path scripts/fixtures/arc-note-reference/Cargo.toml
-```
-
-The reference checks the current faucet/distributor with a fixed nonce:
-`0xc8ee349db41b2d9296564360ec5d0f9f72654a4c8238b74dcf21861a7a4ef2a5`.
-Changing the nonce or amount must change the note ID.
+The expected ID was generated with `miden-protocol` and `miden-standards` v0.17.1.
+For an intentional protocol change, derive any new expected ID independently
+using the matching Miden protocol version.
+[Archived Rust fixture and locked build command](https://github.com/0xMiden/bridge-portal/blob/8eb2d47b87d565c55b7236e7be3005b61c216632/docs/arc-testnet.md#L186-L198)
 
 No real deposit is signed by automated validation. A funded wallet round trip
 (deposit → delivered note → consumed balance) still needs live confirmation.
