@@ -42,8 +42,8 @@ describe("Epoch collateral wallet request", () => {
     expect(result.success).toBe(true);
     expect(requestTransaction).toHaveBeenCalledOnce();
     const [request] = requests;
-    // Bread 1.18.1 rebuilds a guarded account's request from its own notes and salt
-    // before showing approval. Its SDK 0.18.0 encodes this P2IDE fixture in 371 bytes.
+    // Bread rebuilds a guarded account's request from its own notes and salt
+    // before approval. SDK upgrades must preserve the wallet's encoding.
     const transported = Buffer.from(requestTransaction.mock.calls[0][0].payload.transactionRequest, "base64");
     const rebuilt = new TransactionRequestBuilder()
       .withOwnOutputNotes(new NoteArray(request.expectedOutputOwnNotes()))

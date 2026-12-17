@@ -114,7 +114,7 @@ Sources: [Circle contract addresses](https://developers.circle.com/cctp/referenc
 - Arc USDC ERC-20: `0x3600000000000000000000000000000000000000`, 6 decimals.
   Native USDC gas uses the same balance, exposed with 18 decimals.
 - Miden v0.17 USDCx faucet: `0x4cbdcaffe75f0a317482224dae6436`, 6 decimals.
-- SDK: `@miden-sdk/miden-sdk` 0.17.1; React and wallet adapters 0.17.0.
+- The portal pins the Miden SDK, React bindings and wallet adapters to `0.19.2`.
 - Circle attestation API: `https://xreserve-api-testnet.circle.com`.
 
 Read-only verification on 2026-10-08 returned `true` for
@@ -171,10 +171,10 @@ verifies the actual xReserve event and rejects unrelated transactions, obsolete
 faucets, and unsupported deposit terms.
 
 The status API checks Circle's payload against the on-chain event. The client
-also compares it with the saved amount, recipient, sender and faucet. Circle
-attestation alone is not delivery: the v0.17 SDK derives the exact P2ID note
-from the attested nonce, amount, faucet and recipient, and reads its inclusion
-proof through Miden RPC. Only inclusion advances the activity to complete.
+also compares it with the saved amount, recipient, sender and faucet. The Miden
+SDK derives the exact P2ID note from the attested nonce, amount, faucet and
+recipient, then reads its inclusion proof through Miden RPC. Only inclusion
+advances the activity to complete.
 The receipt displays a **note ID**, never presents it as a transaction hash,
 and links the Miden recipient account. Delivery does not imply consumption:
 the recipient must consume the note in Bread for a spendable balance.

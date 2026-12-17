@@ -51,8 +51,7 @@ export function MidenWalletProvider({ children }: { children: ReactNode }) {
       <MidenFiSignerProvider
         key={providerKey}
         appName="Miden Bridge"
-        // Bread supports mainnet; the published adapter enum has not caught up.
-        network={environment === "testnet" ? WalletAdapterNetwork.Testnet : "mainnet" as WalletAdapterNetwork}
+        network={environment === "testnet" ? WalletAdapterNetwork.Testnet : WalletAdapterNetwork.Mainnet}
         // The session owns bounded restore attempts; SDK auto-connect stays off.
         autoConnect={false}
         privateDataPermission={PrivateDataPermission.Auto}
