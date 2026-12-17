@@ -47,17 +47,18 @@ npm install @epoch-protocol/epoch-intents-sdk \
 ```
 
 The snippets are type-checked against
-`@epoch-protocol/epoch-intents-sdk@2.2.0` (commons SDK `2.1.0`),
+`@epoch-protocol/epoch-intents-sdk@2.3.0` (commons SDK `2.1.0`),
 `@miden-sdk/miden-sdk@0.19.2`, Miden wallet adapters `0.19.2`, and
 `viem@2.57.11`.
 
-SDK 2.2 requires a compatible allocator `/health` response containing deployment
-addresses, Compact lock/expiry settings and a Miden recall buffer. The portal
-also carries a versioned SDK patch, applied by `npm ci`, that permits omitted
-gasless metadata only with `allowGaslessSmartAccount: false`. Unpatched SDK 2.2.0
-still requires those fields even for wallet-paid transfers. The patch treats
-gasless capabilities as unavailable and resets partial token allowances before
-approval when the reset policy is unknown; it never invents deployment settings.
+The allocator's `/health` response must include deployment addresses, Compact
+lock and expiry settings, and a Miden recall buffer. SDK 2.3.0 can retain
+defaults or previous values when the allocator omits gasless metadata.
+The portal's SDK patch permits missing fields only with
+`allowGaslessSmartAccount: false` and clears any previous values for those
+fields. Deposits reuse the configuration checked before signing. When the
+chain's reset policy is unknown, the portal resets a partial token allowance
+to zero before approving the exact deposit amount.
 Mainnet quotes were verified in both directions on October 28, 2026. Testnet's
 API still lacks bridge configuration and cannot currently quote with this SDK.
 
@@ -136,7 +137,7 @@ sequenceDiagram
 
 ### 1. Use the allocator's reclaim window
 
-Epoch SDK 2.2.0 supplies `recallBlocks` and `bindingAttachmentFelts` to the
+Epoch SDK 2.3.0 supplies `recallBlocks` and `bindingAttachmentFelts` to the
 collateral callback. Compute the absolute reclaim height from the chain head
 when creating the note. Do not put a precomputed reclaim height in the intent.
 The attachment binds the collateral to the intent and must be written unchanged.

@@ -27,42 +27,54 @@ index f4da655..95c4ca1 100644
                  to: tokenAddress,
                  data: encodeFunctionData({
 diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/shared.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/shared.js
-index 0711ce7..2236c9a 100644
+index 574322d..03ad2f1 100644
 --- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/shared.js
 +++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/shared.js
-@@ -4,6 +4,10 @@
+@@ -3,6 +3,9 @@ import { apiFetch } from "../http";
  import { APIError, } from "../types";
  import { setGaslessConstantsFromHealth } from "../gasless/constants";
  export async function fetchServiceHealth(config) {
 +    if (config.serviceHealth) {
-+        setGaslessConstantsFromHealth(config.serviceHealth);
-+        return config.serviceHealth;
++        return applyServiceHealth(config, config.serviceHealth);
 +    }
      let response;
      try {
          response = await apiFetch(config, "/health");
-@@ -23,6 +27,16 @@ export async function fetchServiceHealth(config) {
+@@ -20,9 +23,29 @@ export async function fetchServiceHealth(config) {
+     catch {
+         throw new APIError("API service returned an invalid /health response", 502);
+     }
++    return applyServiceHealth(config, health);
++}
++function applyServiceHealth(config, health) {
      if (health.status !== "healthy") {
          throw new APIError("API service is unhealthy; configuration lookup failed", 503);
      }
-+    // Wallet-paid integrations can disable unavailable gasless capabilities.
-+    // Contract addresses, expiry and reclaim configuration remain mandatory in
-+    // resolveServiceConfiguration; never substitute deployment defaults here.
++    // SDK 2.3 keeps defaults or previous values for fields omitted by /health.
++    // Clear missing capabilities for wallet-paid flows, including the reset policy.
 +    if (config.allowGaslessSmartAccount === false) {
++        health = { ...health };
 +        health.delegationManagerAddresses ??= {};
 +        health.metamaskStateless7702Implementations ??= {};
 +        health.epochLegacy7702Implementations ??= {};
 +        health.gaslessSupportedChainIds ??= [];
 +        health.approveResetTokens ??= {};
 +    }
-     if (!health.delegationManagerAddresses ||
-         !health.metamaskStateless7702Implementations ||
-         !health.epochLegacy7702Implementations ||
++    if (!health.delegationManagerAddresses ||
++        !health.metamaskStateless7702Implementations ||
++        !health.epochLegacy7702Implementations ||
++        !Array.isArray(health.gaslessSupportedChainIds) ||
++        !health.approveResetTokens) {
++        throw new APIError("API service /health returned incomplete gasless configuration", 502, "INVALID_SERVICE_CONFIGURATION");
++    }
+     setGaslessConstantsFromHealth(health);
+     return health;
+ }
 diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
-index c79520c..b0fbfaab 100644
+index a197124..be903bd 100644
 --- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
 +++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,7 @@ import type { BatchCall } from "./services";
  export interface EpochIntentSDKConfig {
      apiBaseUrl: string;
      walletClient: WalletClient;
