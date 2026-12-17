@@ -37,8 +37,8 @@ npm install @miden-sdk/miden-sdk \
   viem
 ```
 
-The bridge portal pins the Miden SDK and both wallet adapters to `0.18.0` to
-match the custom transaction encoding used by Bread 1.18.
+The bridge portal pins the Miden SDK and both wallet adapters to `0.19.2`.
+Use Bread 1.19 or later to sync after validator quorum changes.
 
 ## Current testnet parameters
 

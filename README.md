@@ -290,12 +290,15 @@ correctly at runtime via webpack's CJS interop.
 ### `@miden-sdk` pin
 
 `package.json` pins `@miden-sdk/miden-sdk`, `@miden-sdk/react`, and both wallet
-adapters to `0.18.0`. Bread 1.18 uses this SDK to reconstruct custom output-note
-requests before approval. Guarded accounts using Bread 1.17.11 need to update
-to 1.18 for Miden withdrawals. The core SDK pin is mirrored in `overrides` so
-Epoch, React and the wallet adapters resolve to one SDK instance. The `st`
-wasm is ~20 MiB, under Cloudflare's 25 MiB
-per-asset limit. `npm run check:wasm-size` fails the PR if that regresses.
+adapters to [`0.19.2`](https://github.com/0xMiden/web-sdk/releases/tag/v0.19.2).
+SDK versions before 0.19 reject block headers when the quorum is smaller than
+the validator set. Use Bread 1.19 or later so the wallet can also sync after
+the quorum change and reconstruct custom withdrawal requests for approval.
+
+The core SDK pin is mirrored in `overrides` so Epoch, React and the wallet
+adapters resolve to one SDK instance. The single-threaded WASM is 21.1 MiB.
+`npm run check:wasm-size` enforces a 24 MiB ceiling to stay below Cloudflare's
+25 MiB per-asset limit.
 `npm run check:usdcx-note` checks the pinned browser WASM against the preserved
 Rust `0.17.1` note-ID reference so upgrades keep recognizing existing deposits.
 
