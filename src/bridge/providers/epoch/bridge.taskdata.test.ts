@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EpochIntentSDK, EVM_TO_MIDEN_EXTRA_TYPESTRING, MIDEN_TO_EVM_EXTRA_TYPESTRING, TaskType } from "@epoch-protocol/epoch-intents-sdk";
 import { createWalletClient, http } from "viem";
 import { sepolia } from "viem/chains";
-import { epochWalletPaidHealth } from "../../../../test/epoch-service";
+import { epochServiceHealth, epochWalletPaidHealth } from "../../../../test/epoch-service";
 
 vi.mock("@miden-sdk/miden-sdk", () => ({
   AccountId: { fromHex: (value: string) => ({ toString: () => value }) },
@@ -120,6 +120,16 @@ describe("Epoch SDK task data compatibility", () => {
       walletClient: createWalletClient({ account: SPONSOR, chain: sepolia, transport: http() }),
     });
     await expect(gaslessSdk.getHealthCheck()).rejects.toThrow("incomplete gasless configuration");
+  });
+
+  it("clears earlier gasless settings when a wallet-paid health response omits them", async () => {
+    const health = epochWalletPaidHealth();
+    const previous = { gaslessSupportedChainIds: [137], approveResetTokens: { 137: [] } };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...health, ...previous }))
+      .mockResolvedValueOnce(Response.json(health)));
+    await expect(midenSdk.getHealthCheck()).resolves.toMatchObject(previous);
+    await expect(midenSdk.getHealthCheck()).resolves.toEqual(epochServiceHealth());
   });
 });
 

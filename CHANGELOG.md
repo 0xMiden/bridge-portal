@@ -4,6 +4,8 @@
 
 ### Changes
 
+- [CHANGE] **Epoch intents SDK now uses 2.3.0 with Miden SDK 0.19.2.** Deposits keep the allocator configuration checked before signing. Wallet-paid transfers clear missing gasless settings so a previous response cannot determine token approvals.
+
 - [FIX] **Wallet-config imports accept Epoch's current mainnet USDCx format.** Omitted output references resolve through the existing verified USDCx faucet mapping. Explicitly incomplete output mappings and unresolved testnet outputs remain invalid.
 
 - [CHANGE] **Agglayer matches the wallet's configured tokens in both directions.** Ethereum ↔ Miden supports ETH, WBTC, wSOL, NEAR, PAXG, USDT, WBNB, PYUSD, USDG and POL; Sepolia ↔ Miden adds Agglayer test USDC. USDG/POL have price feeds for deposit balance limits.

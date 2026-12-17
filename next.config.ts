@@ -39,7 +39,7 @@ const nextConfig: NextConfig = {
     if (config.cache && typeof config.cache === "object") {
       config.cache.buildDependencies = {
         ...config.cache.buildDependencies,
-        epochSdkPatch: [ `${__dirname}/patches/@epoch-protocol+epoch-intents-sdk+2.2.0.patch` ],
+        epochSdkPatch: [ `${__dirname}/patches/@epoch-protocol+epoch-intents-sdk+2.3.0.patch` ],
         bitcoinAdapterPatch: [ `${__dirname}/patches/@reown+appkit-adapter-bitcoin+1.8.20.patch` ],
         appKitPatch: [
           `${__dirname}/patches/@reown+appkit+1.8.20.patch`,
