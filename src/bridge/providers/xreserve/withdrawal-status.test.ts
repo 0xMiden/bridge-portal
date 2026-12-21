@@ -151,6 +151,20 @@ it("leaves a hash-only legacy receipt available without using its transaction ha
   expect(activityDetailFor(legacy).progress.kind).toBe("manual");
 });
 
+it.each(["mainnet", "testnet"])("rejects %s mapping redirects without following them on Workers", async network => {
+  const upstream = vi.fn().mockResolvedValue(Response.redirect("https://other.example/withdrawal", 302));
+  vi.stubGlobal("fetch", upstream);
+  const url = `https://portal.example/api/xreserve/withdrawal-id?network=${network}&burnNoteId=${note}`;
+  const response = await getWithdrawalId(new Request(url));
+
+  expect(upstream).toHaveBeenCalledExactlyOnceWith(
+    `https://usdcx.${network}.miden.io/withdrawals/${note}.json`,
+    expect.objectContaining({ redirect: "manual" }),
+  );
+  expect(response.status).toBe(502);
+  expect(response.headers.has("location")).toBe(false);
+});
+
 it.each([["devnet", note], ["mainnet", "short-id"]])("rejects an invalid lookup before contacting Miden", async (network, burnNoteId) => {
   const upstream = vi.fn();
   vi.stubGlobal("fetch", upstream);
