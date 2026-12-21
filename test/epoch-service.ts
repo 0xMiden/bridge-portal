@@ -1,6 +1,6 @@
 import type { HealthCheckResponse } from "@epoch-protocol/epoch-intents-sdk";
 
-/** Simulated SDK 2.2 service contract, not a claim about deployed API readiness. */
+/** Allocator response with all SDK capabilities configured. */
 export function epochServiceHealth(compactAddress = "0x00000000000000171ede64904551eedf3c6c9788"): HealthCheckResponse {
   const chains = [1, 137, 4663, 8453, 42161, 11155111, 999999999];
   return {
@@ -27,9 +27,9 @@ export function epochServiceHealth(compactAddress = "0x00000000000000171ede64904
   };
 }
 
-/** Mainnet currently publishes bridge configuration without gasless metadata. */
-export function epochWalletPaidHealth(compactAddress?: string): Partial<HealthCheckResponse> {
-  const health: Partial<HealthCheckResponse> = epochServiceHealth(compactAddress);
+/** Wallet-paid transfers can use an allocator that omits gasless metadata. */
+export function epochWalletPaidHealth(compactAddress?: string): HealthCheckResponse {
+  const health = epochServiceHealth(compactAddress);
   for (const key of ["delegationManagerAddresses", "metamaskStateless7702Implementations",
     "epochLegacy7702Implementations", "gaslessSupportedChainIds", "approveResetTokens"] as const) delete health[key];
   return health;

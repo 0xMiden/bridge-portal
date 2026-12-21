@@ -12,6 +12,7 @@ import { observeActivity } from "../../tracking";
 import { ActivityStore, activityState } from "../../activity";
 import { createActivity, buildDiagnostics } from "../../../app/lib/bridge-presentation";
 import type { EvmProvider } from "../../../wallets/evm/evm-wallet";
+import { readEpochHealth } from "./recovery";
 
 // Keep the SDK, wallet client, execution, submission and persistence real. Only
 // the external wallet/RPC/HTTP, balance-cap valuation and unrelated Miden WASM boundaries are simulated.
@@ -223,7 +224,11 @@ it("persists a Robinhood USDG deposit with its own token and faucet", async () =
 });
 
 it.each(["sequential", "batch"] as const)("resets a partial allowance before a %s deposit when reset policy is unavailable", async mode => {
-  const { input, effects, allocation, approvals } = setup(mode);
+  const health = epochWalletPaidHealth(COMPACT);
+  const responses = vi.fn(() => health).mockReturnValueOnce({ ...health, approveResetTokens: { 42161: [] } });
+  const { input, effects, allocation, approvals } = setup(mode, responses);
+  // An earlier lookup allowed direct approval. The deposit's own lookup omits that policy.
+  await readEpochHealth(route.recovery);
   rpc.readContract.mockImplementation(async ({ functionName }) => functionName === "getForcedWithdrawalStatus" ? [0, 0n] : 1n);
   await submitBridgeTransfer(input, effects);
   expect(approvals).toEqual([0n, 1_000_000n]);
@@ -231,7 +236,17 @@ it.each(["sequential", "batch"] as const)("resets a partial allowance before a %
   expect(loadStoredActivities()).toMatchObject([{ sourceTxHash: TX, epochDepositId: depositId }]);
 });
 
-it("does not request a signature when the service lacks SDK 2.2 configuration", async () => {
+it("uses the approval policy from the same health check that verified the deposit lock", async () => {
+  const health = vi.fn(() => ({ ...epochWalletPaidHealth(COMPACT), approveResetTokens: { 42161: [] } }));
+  const { input, effects, approvals, allocation } = setup("sequential", health);
+  rpc.readContract.mockImplementation(async ({ functionName }) => functionName === "getForcedWithdrawalStatus" ? [0, 0n] : 1n);
+  await submitBridgeTransfer(input, effects);
+  expect(health).toHaveBeenCalledOnce();
+  expect(approvals).toEqual([1_000_000n]);
+  expect(allocation).toHaveBeenCalledOnce();
+});
+
+it("does not request a signature when the allocator omits the Compact deployment", async () => {
   const { input, effects, allocation, sent } = setup("sequential", { status: "healthy", allocatorAddresses: {} });
   await submitBridgeTransfer(input, effects);
   expect(getWalletClient).not.toHaveBeenCalled();
