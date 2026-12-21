@@ -35,6 +35,7 @@
 
 ### Fixes
 
+- [FIX] **USDCx withdrawal receipts resume tracking on Cloudflare.** The portal can look up the Circle withdrawal ID and show the payout status for new and saved withdrawals (#214).
 - [FIX] **Miden block reads work after the validator quorum change.** Miden SDK 0.19.2 lets the portal read heights and fees with a 2-of-3 quorum on mainnet and a 1-of-2 quorum on testnet.
 - [FIX] **Miden withdrawals use Bread 1.18's transaction encoding.** The portal now builds Epoch, Agglayer and USDCx requests with Miden SDK 0.18.0 so the wallet can reconstruct the output notes for approval.
 - [FIX] **Epoch mainnet uses `https://mainnet-api.epochprotocol.xyz`.** New quotes and transfers use Epoch's updated Smallocator API host; saved receipts retain compatibility with the previous service root.

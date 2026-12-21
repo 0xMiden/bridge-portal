@@ -17,7 +17,8 @@ export async function GET(request: Request) {
   const url = `${origin}/withdrawals/${encodeURIComponent(noteId.toLowerCase())}.json`;
   try {
     const response = await fetch(url, {
-      cache: "no-store", credentials: "omit", redirect: "error",
+      // Our Workers compatibility date rejects "error". Keep redirects on the non-OK path below.
+      cache: "no-store", credentials: "omit", redirect: "manual",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
     });
     if (response.status === 404) return new Response(null, { status: 404, headers });
