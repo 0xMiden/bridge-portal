@@ -1,3 +1,4 @@
+import { isCircleSepoliaWithdrawal, validateWithdrawal } from "../providers/xreserve/withdrawal";
 import { sameAsset } from "./assets";
 import type { BridgeRoute } from "./routes";
 import type { BridgeActivity } from "./models";
@@ -22,6 +23,7 @@ export function validateTransferAmount(route: BridgeRoute, amount: string): void
   if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) || !isValidAmount(value) || decimals > route.source.decimals) {
     throw new Error(`Enter a positive ${route.source.symbol} amount with at most ${route.source.decimals} decimal places.`);
   }
+  if (isCircleSepoliaWithdrawal(route)) validateWithdrawal(value, route.destination.network);
   if (route.provider === "agglayer" && route.mode === "receive") {
     const [whole, fraction = ""] = value.split(".");
     const precision = route.destination.decimals;

@@ -4,6 +4,7 @@ import { sameAsset } from "../../bridge/core/assets";
 import { isQuoteReviewable, type QuoteRequest, type TransferQuote } from "../../bridge/core/quote";
 import { routeEnvironment, routesForEnvironment, type BridgeRoute } from "../../bridge/core/routes";
 import { isValidAmount, validateTransferAmount } from "../../bridge/core/rules";
+import { isCircleSepoliaWithdrawal } from "../../bridge/providers/xreserve/withdrawal";
 import { bridgeProviders } from "../../bridge/providers/registry";
 import { quoteTransfer } from "../../bridge/quotes";
 
@@ -24,12 +25,15 @@ export function providerQuoteRequests(input: QuoteRequest): QuoteRequest[] {
     .map(candidate => ({ ...input, route: candidate }));
 }
 
+function validQuoteAmount(input: QuoteRequest) {
+  try { validateTransferAmount(input.route, input.amount); return true; }
+  catch { return false; }
+}
+
 export function transferQuoteOptions(input: QuoteRequest, frozen: boolean) {
-  let valid = false;
-  try { validateTransferAmount(input.route, input.amount); valid = true; } catch { /* Wait for a valid amount. */ }
   return queryOptions({
     queryKey: ["transfer-quote", input],
-    enabled: !frozen && valid && hasTransferAccounts(input.route, input),
+    enabled: !frozen && validQuoteAmount(input) && hasTransferAccounts(input.route, input),
     queryFn: async ({ signal }) => {
       // Cancel the typing delay and discard late responses when the request changes.
       await new Promise<void>((resolve, reject) => {
@@ -58,6 +62,8 @@ export function availableProviderQuotes(
     if (!result?.isSuccess || !isQuoteReviewable(quote) || !isValidAmount(quote.received)) return [];
     if (quote.request.routeId !== input.route.id || quote.request.amount !== input.amount ||
       !sameTransferAccounts(input.route, quote.request, input)) return [];
+    // Disabling a query leaves any previously cached result readable.
+    if (isCircleSepoliaWithdrawal(input.route) && !validQuoteAmount(input)) return [];
     return [{ route: input.route, quote }];
   });
 }

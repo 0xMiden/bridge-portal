@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { decodeFunctionData, encodeFunctionResult } from "viem";
 import { arcConfig, xReserveAbi } from "../../bridge/providers/xreserve/config";
 import { arcRecipient } from "../../bridge/providers/xreserve/deposit-terms";
+import { quoteTransfer as quoteWithdrawal } from "../../bridge/providers/xreserve/withdrawal-quote";
 import type { ProviderFlows } from "../../bridge/core/provider";
 import type { QuoteRequest, QuoteResult } from "../../bridge/core/quote";
 import { findBridgeRoute } from "../../bridge/core/routes";
@@ -68,6 +69,40 @@ function render(offers: ReturnType<typeof availableProviderQuotes>, ready = true
   return renderToStaticMarkup(<ProviderOptions route={route} offers={offers} ready={ready} loading={loading}
     onRetry={() => {}} onSelect={() => {}} />);
 }
+
+const sepolia = {
+  ...input, externalAddress: "0x1111111111111111111111111111111111111111" as const,
+  route: findBridgeRoute("xreserve-usdc-to-sepolia")!, midenAccount: "mtst1aqu8zjdwvcgkeug5a67kpwmnsymvmkg0",
+};
+
+it("drops the Sepolia offer without requesting another quote when edited below 3", async () => {
+  const quote = vi.fn(quoteWithdrawal);
+  adapter("xreserve", quote);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    network: "sepolia", recovery: sepolia.route.recovery, sender: sepolia.midenAccount, recipient: sepolia.externalAddress,
+    amount: "3", fee: "2563500", received: "436500", expiresAt: Date.now() + 60_000,
+  })));
+  const state = observe({ ...sepolia, amount: "3" });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(state.offers().map(offer => offer.quote.received)).toEqual(["0.4365"]);
+  state.change({ ...sepolia, amount: "2.999999" });
+  expect(state.offers()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(quote).toHaveBeenCalledOnce();
+});
+
+it("rejects even a matching cached Sepolia offer with a positive payout below the gross minimum", () => {
+  const { route, midenAccount, externalAddress } = sepolia;
+  const amount = "2.83";
+  const expiresAt = Date.now() + 60_000;
+  const data = {
+    kind: "withdrawal", received: "0.2665", fee: "2.5635", validity: { kind: "time", expiresAt },
+    request: { routeId: route.id, recovery: route.recovery, amount, midenAccount, externalAddress },
+    authorization: { network: "sepolia", recovery: route.recovery, amount, sender: midenAccount,
+      recipient: externalAddress, fee: "2563500", received: "266500", expiresAt },
+  } as const;
+  expect(availableProviderQuotes([{ ...sepolia, amount }], [{ isSuccess: true, data }])).toEqual([]);
+});
 
 it("starts with one provider and waits for valid terms and both wallet addresses", async () => {
   const circle = adapter("xreserve", vi.fn(async () => payout("100")));

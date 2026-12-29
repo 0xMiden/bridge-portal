@@ -16,6 +16,6 @@ export const evmNetworks = {
   "arbitrum-sepolia": arbitrumSepolia,
 } as const satisfies Record<EvmNetwork, Chain>;
 
-export function isEvmNetwork(value: string): value is EvmNetwork {
-  return Object.hasOwn(evmNetworks, value);
+export function isEvmNetwork(value: unknown): value is EvmNetwork {
+  return typeof value === "string" && Object.hasOwn(evmNetworks, value);
 }

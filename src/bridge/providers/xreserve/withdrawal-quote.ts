@@ -43,6 +43,11 @@ export async function fetchWithdrawalQuote(input: WithdrawalQuoteRequest, signal
   });
   const body: unknown = await response.json();
   if (!response.ok) throw circleApiError(body, "Withdrawal estimate unavailable.");
+  return validateWithdrawalQuote(body, request);
+}
+
+/** Apply the same checks to a response and to the estimates passed to the burn executor. */
+export function validateWithdrawalQuote(body: unknown, request: ValidatedWithdrawalQuoteRequest): WithdrawalQuote {
   const quote = parseCirclePayload(withdrawalQuoteSchema, body, "Circle returned an invalid withdrawal estimate.");
   assertQuoteBindings(quote, request);
   assertWithdrawalAmounts(parseArcAmount(request.amount), quote.fee, quote.received);
