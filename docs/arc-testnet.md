@@ -205,13 +205,16 @@ The portal builds the v0.17.1 public BURN note with the network-account target
 and scheme-5 withdrawal attachment, following Bread's
 [burn implementation](https://github.com/0xMiden/wallet/blob/main/src/lib/usdcx/burn.ts).
 It checks the deployed faucet's allowed script and minimum burn before requesting
-Bread approval. The local floor is 1 USDCx; Sepolia requires more than 1.5 USDCx
-to leave room for Circle's payout fee. Keep additional USDCx for Miden fees.
+Bread approval. The general minimum is 1 USDCx. Circle withdrawals from Miden
+Testnet to Ethereum Sepolia require at least 3 USDCx before Circle fees.
+A higher faucet minimum still applies. Keep additional USDCx for Miden fees.
 Circle deducts its fee from the payout. The portal calls Circle's read-only
 `POST /v1/prepare-withdrawal` through `/api/xreserve/withdrawal-quote` and displays
 the returned fee and net USDC as an estimate. Only matching direct-payout terms
-are accepted. The estimate refreshes while editing and is frozen for review;
-confirmation checks it again and requires a new review if the fee increased.
+are accepted. The estimate refreshes while editing and is frozen for review.
+Confirmation refreshes it again. A higher fee requires a new review. On this
+Sepolia route, any change in estimated payout requires another review, and both
+estimates must remain valid until the wallet request.
 The attester prepares the final intent after the burn, so this estimate is not
 a guaranteed minimum or a fee cap encoded in the burn note.
 

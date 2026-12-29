@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatUnits, parseUnits } from "viem";
 import type { BridgeAsset } from "../../../bridge/core/assets";
 import { routeEnvironment } from "../../../bridge/core/routes";
+import { isCircleSepoliaWithdrawal } from "../../../bridge/providers/xreserve/withdrawal";
 import { bridgeProviders } from "../../../bridge/providers/registry";
 import { shortAddress } from "../../../wallets/identity";
 import { networkLabels, sourceAccountLabel } from "../../lib/bridge-presentation";
@@ -58,7 +59,10 @@ export function TransferReview({ review, quote, walletsChanged, onCancel, onConf
           </div>
           <DetailsList items={[
             (route.source.symbol !== route.destination.symbol || Number(amount) !== Number(received)) && {
-              label: fees.estimated ? "Estimated received" : "You receive", value: <TokenAmount amount={received} symbol={route.destination.symbol} />,
+              label: fees.estimated ? "Estimated received" : "You receive",
+              value: isCircleSepoliaWithdrawal(route)
+                ? `${received} ${route.destination.symbol}`
+                : <TokenAmount amount={received} symbol={route.destination.symbol} />,
             },
             (minimumReceived !== "Not quoted" && Number(minimumReceived) !== Number(received)) && {
               label: "Minimum received", value: <TokenAmount amount={minimumReceived} symbol={route.destination.symbol} roundDown />,

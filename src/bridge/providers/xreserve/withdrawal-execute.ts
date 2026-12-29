@@ -1,10 +1,43 @@
-import type { BridgeConfig } from "../../../config/bridge-config";
+import { assertConfigNetwork, configKey, configMidenNetwork, currentBridgeConfig, type BridgeConfig } from "../../../config/bridge-config";
+import { isEvmNetwork } from "../../../config/evm-networks";
+import { assertMidenAccountNetwork } from "../../../wallets/miden/network";
+import { findBridgeRoute } from "../../core/routes";
 import type { MidenFiWalletContextState } from "@miden-sdk/miden-wallet-adapter-react";
 import type { BridgeNetwork } from "../../core/assets";
 import { arcConfig } from "./config";
-import { validateWithdrawal, withdrawalDomains, withdrawalPayload } from "./withdrawal";
-import { configMidenNetwork } from "../../../config/bridge-config";
-import { createFeeConversionSalt } from "../../../wallets/miden/miden-transaction";
+import { assertUnchangedPayout, isCircleSepoliaWithdrawal, validateWithdrawal, withdrawalDomain, withdrawalPayload } from "./withdrawal";
+import { parseWithdrawalQuoteRequest, validateWithdrawalQuote, type WithdrawalQuote, type WithdrawalQuoteRequest } from "./withdrawal-quote";
+
+type WithdrawalTerms = {
+  reviewed: WithdrawalQuote;
+  fresh: WithdrawalQuote;
+  signal?: AbortSignal;
+  assertRecipient: () => Promise<unknown>;
+};
+
+function sepoliaDeadline(request: WithdrawalQuoteRequest, terms?: WithdrawalTerms): number {
+  const route = findBridgeRoute("xreserve-usdc-to-sepolia");
+  if (!route || route.disabled || !isCircleSepoliaWithdrawal(route) || configKey(route.recovery) !== configKey(request.recovery)) {
+    throw new Error("The withdrawal configuration changed. Review the route again.");
+  }
+  if (!terms?.reviewed || !terms.fresh || typeof terms.assertRecipient !== "function") {
+    throw new Error("Refresh and review the withdrawal estimate before sending.");
+  }
+  const expected = parseWithdrawalQuoteRequest(request);
+  const reviewed = validateWithdrawalQuote(terms.reviewed, expected);
+  const fresh = validateWithdrawalQuote(terms.fresh, expected);
+  assertMidenAccountNetwork(reviewed.sender, "testnet");
+  assertMidenAccountNetwork(fresh.sender, "testnet");
+  assertUnchangedPayout(reviewed.received, fresh.received);
+  return Math.min(reviewed.expiresAt, fresh.expiresAt);
+}
+
+function checkReview(deadline: number | undefined, signal?: AbortSignal) {
+  if (signal?.aborted) throw new Error("Transfer details changed. Review again.");
+  if (deadline !== undefined && deadline <= Date.now()) {
+    throw new Error("The withdrawal estimate expired. Please review it again.");
+  }
+}
 
 /** Matches 0xMiden/wallet's v0.17.1 XReserveBurnNote construction. Browser only. */
 export async function withdrawUsdcx(input: {
@@ -12,13 +45,27 @@ export async function withdrawUsdcx(input: {
   network: BridgeNetwork;
   destination: string;
   sender: string;
+  terms?: WithdrawalTerms;
   requestTransaction: NonNullable<MidenFiWalletContextState["requestTransaction"]>;
   waitForTransaction: NonNullable<MidenFiWalletContextState["waitForTransaction"]>;
   onSubmitted: (noteId: string, requestId: string) => void;
-}, recovery?: BridgeConfig): Promise<{ noteId: string; txHash: string }> {
+}, recovery: BridgeConfig = currentBridgeConfig("testnet")): Promise<{ noteId: string; txHash: string }> {
+  const { network, destination, sender: account } = input;
+  const terms = network === "sepolia" ? input.terms : undefined;
+  if (!isEvmNetwork(network)) throw new Error("Unsupported withdrawal network.");
+  // Ethereum and Sepolia both use domain 0. Check the deployment before encoding it.
+  assertConfigNetwork(recovery, network);
+  if (network === "ethereum" && recovery.environment !== "mainnet") {
+    throw new Error("Ethereum withdrawals require the mainnet configuration.");
+  }
+  const amount = validateWithdrawal(input.amount, network);
+  const payload = withdrawalPayload(destination, withdrawalDomain(network));
+  const deadline = network === "sepolia" ? sepoliaDeadline({
+    network, recovery, amount: input.amount, sender: account, recipient: destination,
+  }, terms) : undefined;
+  checkReview(deadline, terms?.signal);
   const ARC = arcConfig(recovery);
-  const amount = validateWithdrawal(input.amount, input.network);
-  const payload = withdrawalPayload(input.destination, withdrawalDomains[input.network]!);
+  const { createFeeConversionSalt } = await import("../../../wallets/miden/miden-transaction");
   const sdk = await import("@miden-sdk/miden-sdk");
   const { parseMidenAccountId } = await import("../../miden-address-sdk");
   const { Transaction } = await import("@miden-sdk/miden-wallet-adapter-base");
@@ -56,10 +103,11 @@ export async function withdrawUsdcx(input: {
       } finally { minimum?.free(); entries.forEach(entry => entry.free()); }
     } finally { proof.free(); }
   } finally { rpc.free(); }
+  checkReview(deadline, terms?.signal);
   const asset = new sdk.FungibleAsset(faucet, amount);
   const storage = new sdk.NoteStorage(new sdk.FeltArray([...asset.vaultKey().toFelts(), ...asset.intoWord().toFelts()]));
   const recipient = sdk.NoteRecipient.fromScript(sdk.NoteScript.burn(), storage);
-  const sender = parseMidenAccountId(input.sender);
+  const sender = parseMidenAccountId(account);
   const metadata = new sdk.NoteMetadata(sender, sdk.NoteType.Public, new sdk.NoteTag(0x4255524e));
   const words = [0, 4, 8].map(i => new sdk.Word(new BigUint64Array(payload.slice(i, i + 4))));
   const withdrawal = sdk.NoteAttachment.fromWords(new sdk.NoteAttachmentScheme(5), words);
@@ -69,7 +117,10 @@ export async function withdrawUsdcx(input: {
   const request = new sdk.TransactionRequestBuilder()
     .withFeeConversionSalt(createFeeConversionSalt())
     .withOwnOutputNotes(new sdk.NoteArray([note])).build();
-  const transaction = Transaction.createCustomTransaction(input.sender, input.sender, request);
+  const transaction = Transaction.createCustomTransaction(account, account, request);
+  // The EVM read can outlast the review or race another draft edit.
+  if (terms) await terms.assertRecipient();
+  checkReview(deadline, terms?.signal);
   const requestId = await input.requestTransaction(transaction);
   input.onSubmitted(noteId, requestId);
   const output = await input.waitForTransaction(requestId);

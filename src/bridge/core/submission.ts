@@ -11,6 +11,8 @@ export interface TransferSubmission extends TransferAccounts {
   environment?: import("../../config/environment").BridgeEnvironment;
   routeId: string;
   quote?: TransferQuote;
+  /** Aborted when the reviewed draft or wallet selection changes before dispatch. */
+  reviewSignal?: AbortSignal;
   amount: string;
   insufficientBalance: boolean;
   sourceBalance: string;

@@ -22,6 +22,42 @@ const intent = {
 const request = (body: unknown = input) => new Request("http://localhost/api/xreserve/withdrawal-quote", { method: "POST", body: JSON.stringify(body) });
 beforeEach(() => vi.spyOn(console, "error").mockImplementation(() => undefined));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+const sepolia = { ...input, network: "sepolia", amount: "3" };
+
+it("rejects a direct Sepolia request one unit below the minimum before contacting Circle", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  expect((await POST(request({ ...sepolia, amount: "2.999999" }))).status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});
+it("rejects a stale Sepolia deployment before contacting Circle", async () => {
+  const recovery = structuredClone(sepolia.recovery);
+  recovery.document.version--;
+  recovery.id = `testnet:${recovery.document.version}`;
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  expect((await POST(request({ ...sepolia, recovery }))).status).toBe(409);
+  expect(fetch).not.toHaveBeenCalled();
+});
+it("returns a 60-second direct Sepolia payout at exactly 3 gross USDCx", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1792663940000);
+  const payout = {
+    maxFee: "2563500",
+    spec: { ...intent.spec, destinationDomain: 0, value: "436500",
+      destinationToken: "0x0000000000000000000000001c7d4b196cb0c7b01d743fbc6116a902379c7238" },
+  };
+  const fetch = vi.fn().mockResolvedValue(Response.json({ batches: [{ burnIntents: [payout] }] }));
+  vi.stubGlobal("fetch", fetch);
+  const response = await POST(request(sepolia));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toMatchObject({ ...sepolia, fee: "2563500", received: "436500", expiresAt: Date.now() + 60_000 });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(JSON.parse(fetch.mock.calls[0][1].body).batches[0]).toMatchObject({
+    valueIncludingFees: "3", finalDestinationDomain: 0, finalDestinationRecipient: payout.spec.destinationRecipient,
+    forwardingOptions: { maxFee: "0.300000" },
+  });
+});
 it("returns Circle's net payout and fee without signing or submitting its prepared intent", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ batches: [{ burnIntents: [intent] }] }));
   vi.stubGlobal("fetch", fetch);
@@ -36,6 +72,8 @@ it("returns Circle's net payout and fee without signing or submitting its prepar
 });
 it.each([
   { ...intent, maxFee: "16401" },
+  { ...intent, maxFee: "2000000", spec: { ...intent.spec, value: "0" } },
+  { ...intent, spec: { ...intent.spec, destinationToken: "0x" + "00".repeat(32) } },
   { ...intent, spec: { ...intent.spec, destinationDomain: 0 } },
   { ...intent, spec: { ...intent.spec, destinationRecipient: "0x" + "00".repeat(32) } },
   { ...intent, spec: { ...intent.spec, hookData: { ...intent.spec.hookData, forwardingCalldata: "0x1234" } } },

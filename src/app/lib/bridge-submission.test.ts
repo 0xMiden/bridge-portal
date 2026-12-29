@@ -492,6 +492,18 @@ describe("USDCx withdrawal submission", () => {
     request: { recovery: findBridgeRoute("xreserve-usdc-to-arc")!.recovery, routeId: "xreserve-usdc-to-arc", amount: "2", externalAddress: EVM_ADDRESS, midenAccount: MIDEN_ACCOUNT },
   });
   beforeEach(() => vi.mocked(fetchWithdrawalQuote).mockResolvedValue(estimate()));
+  it("restores a historical sub-3 Sepolia burn with its original tracking information", () => {
+    const routeSnapshot = findBridgeRoute("xreserve-usdc-to-sepolia")!;
+    const burn: Activity = {
+      ...history, provider: "xreserve", mode: "send", routeId: routeSnapshot.id, routeSnapshot,
+      amount: "2.42", asset: "USDCx", summary: "Withdraw 2.42 USDCx", status: "source_finality",
+      xreserveNoteId: `0x${"cd".repeat(32)}`, xreserveWalletRequestId: "old-request",
+      destination: EVM_ADDRESS, midenAccount: MIDEN_ACCOUNT, sourceTxHash: TX_HASH,
+    };
+    saveActivities([burn]);
+    expect(loadStoredActivities()).toMatchObject([burn]);
+  });
+
   it.each([false, true])("retains the burn note across wallet settlement (failure: %s)", async (fails) => {
     const { input, effects, evmRequest } = setup({
       routeId: "xreserve-usdc-to-arc", amount: "2", externalAddress: EVM_ADDRESS, quote: reviewedQuote(),

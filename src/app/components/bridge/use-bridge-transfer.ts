@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { isQuoteReviewable, type TransferQuote } from "../../../bridge/core/quote";
 import type { BridgeRoute } from "../../../bridge/core/routes";
 import { sameTransferAccounts } from "../../../bridge/core/accounts";
 import { validateTransferAmount } from "../../../bridge/core/rules";
+import { isCircleSepoliaWithdrawal } from "../../../bridge/providers/xreserve/withdrawal";
 import type { BridgeEnvironment } from "../../../config/environment";
 import { deriveCtaState } from "../../lib/bridge-presentation";
 import { preloadBridgeSubmission, submitBridgeTransfer } from "../../lib/bridge-submission";
@@ -34,7 +35,7 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
   const activities = useActivityStore();
   const lockNetworkSelection = useLockNetworkSelection();
   const [state, setState] = useState<TransferState>({ status: "editing", error: "" });
-  const preparing = useRef<AbortController | null>(null);
+  const pending = useRef<AbortController | null>(null);
   const review = state.status === "editing" ? undefined : state.review;
   const { route, amount } = draft;
   const quote = useBridgeQuote(route, amount, wallets, review);
@@ -61,14 +62,16 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
     if (Number(amount) > 0) preloadBridgeSubmission(route.provider);
   }, [amount, route.provider]);
 
-  useEffect(() => () => { preparing.current?.abort(); }, [route.id, amount, midenAccount, externalAddress]);
+  // Invalidate a pending confirmation even if the user later restores the old values.
+  useLayoutEffect(() => () => { pending.current?.abort(); },
+    [environment, route.id, amount, midenAccount, externalAddress]);
 
   function setError(error: string) {
     setState(current => ({ ...current, error }));
   }
 
   async function openReview() {
-    if (state.status !== "editing" || preparing.current || withdrawal.blocked) return;
+    if (state.status !== "editing" || pending.current || withdrawal.blocked) return;
     try { validateTransferAmount(route, amount); }
     catch (error) { setError(errorMessage(error)); return; }
     if (quote.capBlocked) {
@@ -82,7 +85,7 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
     }
     if (route.provider === "near") {
       const controller = new AbortController();
-      preparing.current = controller;
+      pending.current = controller;
       const accounts = { ...wallets.accounts };
       setState({ status: "preparing", review: { route, amount, accounts }, error: "" });
       try {
@@ -92,7 +95,7 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
         setState({ status: "reviewing", review: { route, amount, accounts, quote: prepared }, error: "" });
       } catch (error) {
         setState({ status: "editing", error: controller.signal.aborted ? "Transfer details changed. Review again." : errorMessage(error) });
-      } finally { preparing.current = null; }
+      } finally { pending.current = null; }
       return;
     }
     setState({
@@ -106,7 +109,7 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
   }
 
   async function confirmReview() {
-    if (state.status !== "reviewing") return;
+    if (state.status !== "reviewing" || pending.current) return;
     if (walletsChanged || quote.capBlocked || state.review.route.id !== route.id || state.review.amount !== amount || !isQuoteReviewable(state.review.quote)) {
       setState({ status: "editing", error: walletsChanged
         ? "Your connected wallet changed. Review the transfer again."
@@ -114,6 +117,8 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
       return;
     }
     const reviewed = state.review;
+    const confirmation = isCircleSepoliaWithdrawal(reviewed.route) ? new AbortController() : null;
+    pending.current = confirmation;
     setState({ status: "submitting", review: reviewed, phase: "Checking withdrawal status…", error: "" });
     wallets.setError("");
     const midenAsset = wallets.miden.balance.balance;
@@ -122,7 +127,7 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
       await withdrawal.verify();
       await submitBridgeTransfer({
         routeId: reviewed.route.id, environment, amount: reviewed.amount, quote: reviewed.quote,
-        ...reviewed.accounts,
+        ...reviewed.accounts, reviewSignal: confirmation?.signal,
         insufficientBalance: quote.insufficientBalance, sourceBalance: wallets.external.balanceText,
         externalWallet: wallets.external,
         midenWallet: wallets.miden,
@@ -141,6 +146,7 @@ export function useBridgeTransfer(draft: { route: BridgeRoute; amount: string },
       setError(errorMessage(error));
     } finally {
       setState(current => current.status === "submitting" ? { status: "editing", error: current.error } : current);
+      pending.current = null;
       unlockNetworkSelection();
     }
   }

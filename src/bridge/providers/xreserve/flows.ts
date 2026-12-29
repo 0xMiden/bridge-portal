@@ -1,4 +1,4 @@
-import { requireEvmWallet } from "../../../wallets/bridge-wallet";
+import { assertRecipientAccount, requireEvmWallet } from "../../../wallets/bridge-wallet";
 import { configKey } from "../../../config/bridge-config";
 import { isEvmAsset } from "../../core/assets";
 import type { ProviderFlows } from "../../core/provider";
@@ -6,6 +6,8 @@ import { captureSourceTransaction } from "../../evm/source-transaction";
 import { evmNetworks } from "../../../config/evm-networks";
 import { midenAccountLink } from "../../miden-account-link";
 import { isCctpNetwork } from "./config";
+import { parseArcAmount } from "./deposit-terms";
+import { assertUnchangedPayout, isCircleSepoliaWithdrawal } from "./withdrawal";
 import { fetchWithdrawalQuote } from "./withdrawal-quote";
 
 import { observeXreserveDeposit } from "./status";
@@ -94,17 +96,26 @@ export const flows: ProviderFlows = {
         throw new Error("Connect your Bread wallet to sign the withdrawal.");
       const recipient = input.externalAddress;
       phase("Checking withdrawal and preparing burn note…");
-      const reviewed = input.quote?.kind === "withdrawal" ? input.quote.authorization : undefined;
+      const sepolia = isCircleSepoliaWithdrawal(route);
+      const quote = input.quote?.kind === "withdrawal" ? input.quote : undefined;
+      let reviewed = quote?.authorization;
       if (
-        !reviewed ||
+        !quote || !reviewed ||
         reviewed.network !== route.destination.network ||
         configKey(reviewed.recovery) !== configKey(route.recovery) ||
-        reviewed.amount !== input.amount ||
+        (sepolia ? parseArcAmount(reviewed.amount) !== parseArcAmount(input.amount) : reviewed.amount !== input.amount) ||
         reviewed.sender !== wallet.address ||
         reviewed.recipient.toLowerCase() !== recipient.toLowerCase() ||
         reviewed.expiresAt <= Date.now()
       ) {
         throw new Error("Refresh and review the withdrawal estimate before sending.");
+      }
+      if (sepolia) {
+        if (quote.validity.kind !== "time" || parseArcAmount(quote.received) !== BigInt(reviewed.received)) {
+          throw new Error("Review the updated withdrawal estimate before sending.");
+        }
+        // Snapshot the earlier review deadline before waiting for Circle.
+        reviewed = { ...reviewed, expiresAt: Math.min(reviewed.expiresAt, quote.validity.expiresAt) };
       }
       const fresh = await fetchWithdrawalQuote({
         recovery: route.recovery,
@@ -117,8 +128,13 @@ export const flows: ProviderFlows = {
         throw new Error(
           "Circle's estimated withdrawal fee increased. Review the updated estimate before sending.",
         );
+      if (sepolia) assertUnchangedPayout(reviewed.received, fresh.received);
       const { withdrawUsdcx } = await import("./withdrawal-execute");
       const result = await withdrawUsdcx({
+        terms: sepolia ? {
+          reviewed, fresh, signal: input.reviewSignal,
+          assertRecipient: () => assertRecipientAccount({ ...input, externalAddress: recipient }),
+        } : undefined,
         amount: input.amount,
         network: route.destination.network,
         destination: recipient,

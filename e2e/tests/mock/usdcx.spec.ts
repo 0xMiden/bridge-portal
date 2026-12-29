@@ -1,12 +1,13 @@
 import { EVM_ADDRESS, MIDEN_ADDRESS, walletRequests } from "../../fixtures/wallets";
 import { findBridgeRoute } from "../../../src/bridge/core/routes";
+import { epochWalletPaidHealth } from "../../../test/epoch-service";
 import { expect, test, type Page } from "@playwright/test";
 import { stubNetwork } from "../../fixtures/mock-network";
 import { startOnTestnet } from "../../fixtures/testnet";
 import { BridgePage } from "../../pages/bridge-page";
 import { decodeFunctionData, encodeFunctionResult, erc20Abi, parseAbi } from "viem";
 import { arcConfig, cctpAbi, cctpSource, xReserveAbi } from "../../../src/bridge/providers/xreserve/config";
-import { arcRecipient } from "../../../src/bridge/providers/xreserve/deposit-terms";
+import { arcRecipient, parseArcAmount } from "../../../src/bridge/providers/xreserve/deposit-terms";
 
 type BridgeFrame = { route: string; source: string; wallet: string };
 type FrameWindow = typeof window & { bridgeFrames: BridgeFrame[] };
@@ -40,7 +41,14 @@ async function bridgeFrames(page: Page) {
 test.beforeEach(async ({ page }) => {
   await startOnTestnet(page);
   await stubNetwork(page);
-  await page.route("**/api/xreserve/withdrawal-quote", (route) => route.fulfill({ json: { ...route.request().postDataJSON(), fee: "16400", received: "1983601", expiresAt: Date.now() + 60000 } }));
+  await page.route("**/api/xreserve/withdrawal-quote", route => {
+    const request = route.request().postDataJSON();
+    const fee = request.network === "sepolia" ? 2_563_500n : 16_400n;
+    return route.fulfill({ json: {
+      ...request, fee: fee.toString(), received: (parseArcAmount(request.amount) - fee).toString(),
+      expiresAt: Date.now() + 60_000,
+    } });
+  });
   await page.route("**/api/xreserve/quote", (route) => route.fulfill({ json: {
     ...route.request().postDataJSON(), signedQuote: "0x1234", fee: "250000",
     issuedAt: Math.floor(Date.now() / 1000),
@@ -380,4 +388,107 @@ test("USDCx withdrawals restore the destination and show the net payout estimate
   await expect(page.locator("#preflight-source-value")).toHaveAttribute("title", MIDEN_ADDRESS);
   await expect(page.locator("#preflight-destination-value")).toHaveAttribute("title", EVM_ADDRESS);
   await expect(bridge.preflight()).toContainText("Burning USDCx is irreversible");
+});
+
+const sepoliaMinimum = "Withdraw at least 3 USDCx to Ethereum Sepolia.";
+
+async function selectSepoliaUSDC(page: Page, bridge: BridgePage, provider: "xreserve" | "epoch") {
+  const circle = provider === "xreserve";
+  await expect(page.getByRole("combobox", { name: "Destination chain" })).toHaveText("Sepolia");
+  await page.locator("[data-side=destination] .token-select-trigger").click();
+  const tokens = page.getByRole("listbox", { name: "Token", exact: true });
+  const name = circle ? "USDC Circle USDC" : "USDC Epoch test USDC";
+  await tokens.getByRole("option", { name, exact: true }).click();
+  await bridge.expectRoute(provider);
+}
+
+test("Circle Sepolia blocks 2.999999 before quoting and reviews 3 and 3.000001 gross", async ({ page }) => {
+  await page.clock.install();
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (request.url().endsWith("/api/xreserve/withdrawal-quote")) requests.push(request.postDataJSON().amount);
+  });
+  await page.goto("/?provider=xreserve&mode=send");
+  const bridge = new BridgePage(page);
+  await bridge.waitForReady();
+  await bridge.setChain("Sepolia");
+  await selectSepoliaUSDC(page, bridge, "xreserve");
+  const input = page.getByRole("textbox", { name: "Amount", exact: true });
+  await bridge.fillAmount("2.999999");
+  await expect(input).toHaveAccessibleDescription(sepoliaMinimum);
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText(sepoliaMinimum, { exact: true })).toBeVisible();
+  await page.clock.fastForward(500); // Past the 400 ms quote debounce.
+  await expect(bridge.primaryButton()).toBeDisabled();
+  expect(requests).toEqual([]);
+  expect((await walletRequests(page)).filter(r => r.method === "requestTransaction")).toHaveLength(0);
+  expect(await bridge.readActivities()).toEqual([]);
+  for (const amount of ["3", "3.000001"]) {
+    await bridge.fillAmount(amount);
+    await bridge.openPreflight();
+    expect(requests.at(-1)).toBe(amount);
+    const review = bridge.preflight();
+    const row = (name: string) => review.getByText(name, { exact: true }).locator("..").locator("dd");
+    await expect(review.locator(".preflight-quantity")).toHaveText(`${amount} USDCx`);
+    await expect(row("Estimated Circle fee")).toHaveText("2.5635 USDC (estimated)");
+    await expect(row("Estimated received")).toHaveText(amount === "3" ? "0.4365 USDC" : "0.436501 USDC");
+    await expect(row("Network fee")).toHaveText(/^(Unavailable|(?:≈ )?[\d.]+ USDCx)$/);
+    await expect(review).toContainText("Burning USDCx is irreversible");
+    await expect(review.locator(".preflight-confirm")).toBeEnabled();
+    await bridge.cancelPreflight();
+  }
+});
+
+test("Epoch reviews 2.000001 on Sepolia while Circle blocks it", async ({ page }) => {
+  await page.route(/https:\/\/[^/]+\.epochprotocol\.xyz\/health$/, route => route.fulfill({ json: epochWalletPaidHealth() }));
+  await page.route("**/suggested-nonce/**", route => route.fulfill({ json: { nonce: "1" } }));
+  await page.route("**/checkIfDepositNeeded", route => route.fulfill({ json: { tokenOut: "1990000000000000000" } }));
+  await page.goto("/?provider=xreserve&mode=send");
+  const bridge = new BridgePage(page);
+  await bridge.waitForReady();
+  const input = page.getByRole("textbox", { name: "Amount", exact: true });
+  const error = page.getByText(sepoliaMinimum, { exact: true });
+  await bridge.setChain("Sepolia");
+  await selectSepoliaUSDC(page, bridge, "xreserve");
+  await bridge.fillAmount("2.000001");
+  await expect(error).toBeVisible();
+  await expect(bridge.primaryButton()).toBeDisabled();
+  await selectSepoliaUSDC(page, bridge, "epoch");
+  await expect(input).toHaveValue("2.000001");
+  await expect(error).toBeHidden();
+  await bridge.openPreflight();
+  await expect(bridge.preflight()).toContainText("1.99 USDC");
+  await bridge.cancelPreflight();
+
+  await selectSepoliaUSDC(page, bridge, "xreserve");
+  await expect(input).toHaveValue("2.000001");
+  await expect(error).toBeVisible();
+  await expect(bridge.primaryButton()).toBeDisabled();
+});
+
+test("an edit and restore during confirmation invalidates the original Circle Sepolia review", async ({ page }) => {
+  await page.goto("/?provider=xreserve&mode=send");
+  const bridge = new BridgePage(page);
+  await bridge.waitForReady();
+  await bridge.setChain("Sepolia");
+  await selectSepoliaUSDC(page, bridge, "xreserve");
+  await bridge.fillAmount("3");
+  await bridge.openPreflight();
+  const refresh = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/xreserve/withdrawal-quote", async route => {
+    refresh.resolve();
+    await release.promise;
+    await route.fallback();
+  }, { times: 1 });
+  await bridge.confirmPreflight();
+  await refresh.promise;
+  await bridge.fillAmount("4");
+  await bridge.fillAmount("3");
+  release.resolve();
+  await expect(page.getByText("Transfer details changed. Review again.", { exact: true })).toBeVisible();
+  expect((await walletRequests(page)).filter(r => r.method === "requestTransaction")).toHaveLength(0);
+  expect(await bridge.readActivities()).toEqual([]);
+  await bridge.openPreflight();
+  await bridge.cancelPreflight();
 });

@@ -17,9 +17,27 @@ describe("USDCx withdrawal terms", () => {
   it.each(["0", "0.999999", "1.0000001", "1e6"])("refuses invalid or below-minimum amount %s", amount => {
     expect(() => validateWithdrawal(amount, "arc-testnet")).toThrow();
   });
-  it("keeps exact base units and rejects a Sepolia withdrawal swallowed by the fee allowance", () => {
-    expect(validateWithdrawal("1.000001", "arc-testnet")).toBe(1_000_001n);
-    expect(() => validateWithdrawal("1.5", "sepolia")).toThrow(/more than 1.5/);
-    expect(validateWithdrawal("1.500001", "sepolia")).toBe(1_500_001n);
+  it.each(["0.999999", "1", "1.50", "1.500001", "2.000001", "2.42", "2.83", "2.999999"])(
+    "rejects %s gross USDCx to Sepolia with the route minimum", amount => {
+      expect(() => validateWithdrawal(amount, "sepolia")).toThrow("Withdraw at least 3 USDCx to Ethereum Sepolia.");
+    },
+  );
+  it.each([["3", 3_000_000n], ["3.000000", 3_000_000n], ["3.000001", 3_000_001n]] as const)(
+    "preserves exact gross units for %s to Sepolia", (amount, units) => {
+      expect(validateWithdrawal(amount, "sepolia")).toBe(units);
+    },
+  );
+  it.each(["0", "-1", "1.2.3", "3e0", "3.0000001", "9223372034707.292161"])("rejects invalid Sepolia amount %s", amount => {
+    expect(() => validateWithdrawal(amount, "sepolia")).toThrow(/decimal places|supported range/);
+  });
+  it.each(["arc-testnet", "base-sepolia", "arbitrum-sepolia", "ethereum", "arc", "base", "arbitrum"] as const)(
+    "keeps the general 1 USDCx minimum on %s", network => {
+      expect(() => validateWithdrawal("0.999999", network)).toThrow(/at least 1 USDCx/);
+      expect(validateWithdrawal("1", network)).toBe(1_000_000n);
+      expect(validateWithdrawal("1.000001", network)).toBe(1_000_001n);
+    },
+  );
+  it("rejects unsupported networks even above the minimum", () => {
+    expect(() => validateWithdrawal("3", "polygon")).toThrow(/Unsupported withdrawal network/);
   });
 });
